@@ -1,0 +1,336 @@
+package com.syncsonic.app.audio
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class ReceiverState(
+    val connected: Boolean = false,
+    val statusText: String = "Idle — Scanning for SyncSonic rooms",
+    val hostIp: String = "",
+    val rttMs: Double = 0.0,
+    val driftMs: Double = 0.0,
+    val queuedFrames: Int = 0,
+    val packetsReceived: Long = 0,
+    val peakLevel: Float = 0f,
+    val discoveredRooms: List<SyncProtocol.DiscoveredRoom> = emptyList()
+)
+
+class ReceiverService : Service() {
+
+    companion object {
+        const val ACTION_START_DISCOVERY = "com.syncsonic.START_DISCOVERY"
+        const val ACTION_CONNECT = "com.syncsonic.CONNECT"
+        const val ACTION_DISCONNECT = "com.syncsonic.DISCONNECT"
+        const val EXTRA_HOST_IP = "host_ip"
+        const val EXTRA_PIN = "pin"
+        const val EXTRA_CLIENT_NAME = "client_name"
+        const val EXTRA_AUDIO_PORT = "audio_port"
+
+        private val _state = MutableStateFlow(ReceiverState())
+        val state: StateFlow<ReceiverState> = _state.asStateFlow()
+
+        @Volatile
+        private var activeInstance: ReceiverService? = null
+
+        fun updateListenerProfile(
+            volume: Float,
+            delayMs: Float,
+            muted: Boolean,
+            mono: Boolean,
+            eqPreset: Int
+        ) {
+            activeInstance?.applyProfile(volume, delayMs, muted, mono, eqPreset)
+        }
+    }
+
+    private var nativePtr: Long = 0L
+    private val running = AtomicBoolean(false)
+    private val connected = AtomicBoolean(false)
+
+    private var discoveryThread: Thread? = null
+    private var receiverThread: Thread? = null
+    private var playbackThread: Thread? = null
+
+    private var audioSocket: DatagramSocket? = null
+    private val roomsMap = ConcurrentHashMap<String, SyncProtocol.DiscoveredRoom>()
+
+    private var targetHostIp: String = ""
+    private var targetAudioPort: Int = SyncProtocol.DEFAULT_AUDIO_PORT
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+        nativePtr = NativeEngine.nativeCreateReceiver()
+        createNotificationChannel()
+        startDiscoveryLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CONNECT -> {
+                val hostIp = intent.getStringExtra(EXTRA_HOST_IP) ?: return START_NOT_STICKY
+                val pin = intent.getStringExtra(EXTRA_PIN) ?: ""
+                val name = intent.getStringExtra(EXTRA_CLIENT_NAME) ?: Build.MODEL
+                val port = intent.getIntExtra(EXTRA_AUDIO_PORT, SyncProtocol.DEFAULT_AUDIO_PORT)
+                connectToHost(hostIp, pin, name, port)
+            }
+            ACTION_DISCONNECT -> disconnect()
+            ACTION_START_DISCOVERY -> startDiscoveryLoop()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        disconnect()
+        running.set(false)
+        discoveryThread?.interrupt()
+        if (nativePtr != 0L) {
+            NativeEngine.nativeDestroyReceiver(nativePtr)
+            nativePtr = 0L
+        }
+        activeInstance = null
+        super.onDestroy()
+    }
+
+    fun applyProfile(volume: Float, delayMs: Float, muted: Boolean, mono: Boolean, eqPreset: Int) {
+        if (nativePtr != 0L) {
+            NativeEngine.nativeUpdateProfile(nativePtr, volume, delayMs, muted, mono, eqPreset)
+        }
+    }
+
+    private fun startDiscoveryLoop() {
+        if (running.getAndSet(true)) return
+        discoveryThread = Thread {
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket(SyncProtocol.DEFAULT_CONTROL_PORT).apply {
+                    broadcast = true
+                    soTimeout = 500
+                }
+                val buf = ByteArray(1024)
+                while (running.get()) {
+                    try {
+                        val pkt = DatagramPacket(buf, buf.size)
+                        sock.receive(pkt)
+                        val hostIp = pkt.address?.hostAddress ?: continue
+                        val now = System.currentTimeMillis()
+                        val room = SyncProtocol.parseDiscoveryBeacon(hostIp, pkt.data, pkt.length, now)
+                        if (room != null) {
+                            roomsMap[hostIp] = room
+                        }
+                    } catch (_: Exception) {
+                    }
+                    val cutoff = System.currentTimeMillis() - 4000L
+                    roomsMap.entries.removeIf { it.value.lastSeenMs < cutoff }
+                    _state.value = _state.value.copy(
+                        discoveredRooms = roomsMap.values.sortedBy { it.roomName }
+                    )
+                }
+            } catch (_: Exception) {
+            } finally {
+                sock?.close()
+            }
+        }.apply {
+            name = "SyncSonicDiscovery"
+            start()
+        }
+    }
+
+    private fun connectToHost(hostIp: String, pin: String, clientName: String, audioPort: Int) {
+        disconnect()
+        targetHostIp = hostIp
+        targetAudioPort = audioPort
+        NativeEngine.nativeResetReceiver(nativePtr)
+
+        val notif = NotificationCompat.Builder(this, "syncsonic_channel")
+            .setContentTitle("SyncSonic Listening")
+            .setContentText("Connected to $hostIp")
+            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setOngoing(true)
+            .build()
+        startForeground(1001, notif)
+
+        connected.set(true)
+        _state.value = _state.value.copy(
+            connected = true,
+            hostIp = hostIp,
+            statusText = "Joining $hostIp..."
+        )
+
+        receiverThread = Thread {
+            var ctrlSock: DatagramSocket? = null
+            try {
+                val hostAddr = InetAddress.getByName(hostIp)
+                ctrlSock = DatagramSocket().apply { soTimeout = 1500 }
+                val joinReq = SyncProtocol.buildJoinRequest(clientName, pin)
+                ctrlSock.send(DatagramPacket(joinReq, joinReq.size, hostAddr, SyncProtocol.DEFAULT_CONTROL_PORT))
+
+                val ackBuf = ByteArray(1024)
+                val ackPkt = DatagramPacket(ackBuf, ackBuf.size)
+                ctrlSock.receive(ackPkt)
+                val ack = SyncProtocol.parseJoinAck(ackPkt.data, ackPkt.length)
+                if (ack == null || !ack.accepted) {
+                    val reason = ack?.message ?: "No response from host"
+                    _state.value = _state.value.copy(connected = false, statusText = "Rejected: $reason")
+                    connected.set(false)
+                    return@Thread
+                }
+
+                _state.value = _state.value.copy(statusText = "Synced to $hostIp")
+
+                val aSock = DatagramSocket().apply { soTimeout = 50 }
+                audioSocket = aSock
+
+                var pingSeq = 0
+                var lastPingMs = 0L
+                var lastHbMs = 0L
+                val buf = ByteArray(4096)
+
+                while (connected.get()) {
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastPingMs >= 250L) {
+                        val t1 = System.nanoTime() / 1000L
+                        val ping = SyncProtocol.buildClockSync(SyncProtocol.TYPE_CLOCK_PING, pingSeq++, t1)
+                        aSock.send(DatagramPacket(ping, ping.size, hostAddr, targetAudioPort))
+                        lastPingMs = nowMs
+                    }
+                    if (nowMs - lastHbMs >= 3000L) {
+                        val hb = SyncProtocol.buildSimpleControl(SyncProtocol.TYPE_HEARTBEAT)
+                        ctrlSock.send(DatagramPacket(hb, hb.size, hostAddr, SyncProtocol.DEFAULT_CONTROL_PORT))
+                        lastHbMs = nowMs
+                    }
+
+                    try {
+                        val p = DatagramPacket(buf, buf.size)
+                        aSock.receive(p)
+                        val t4 = System.nanoTime() / 1000L
+                        val hdr = SyncProtocol.parseHeader(p.data, p.length)
+                        if (hdr != null) {
+                            when (hdr.type) {
+                                SyncProtocol.TYPE_CLOCK_PONG -> {
+                                    val pong = SyncProtocol.parseClockSync(p.data, p.length)
+                                    if (pong != null) {
+                                        NativeEngine.nativeRecordClockPong(nativePtr, pong.t1, pong.t2, pong.t3, t4)
+                                    }
+                                }
+                                SyncProtocol.TYPE_AUDIO_FRAME -> {
+                                    NativeEngine.nativePushAudioPacket(nativePtr, p.data, p.length)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(connected = false, statusText = "Error: ${e.message}")
+                connected.set(false)
+            } finally {
+                ctrlSock?.close()
+                audioSocket?.close()
+                audioSocket = null
+            }
+        }.apply {
+            name = "SyncSonicNetRecv"
+            start()
+        }
+
+        playbackThread = Thread {
+            val sampleRate = 48000
+            val frameSamples = 480 // 10ms
+            val minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_STEREO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            val trackBuilder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build()
+                )
+                .setBufferSizeInBytes(maxOf(minBuf, frameSamples * 4 * 4))
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            val track = trackBuilder.build()
+            track.play()
+
+            val pcm = ShortArray(frameSamples * 2)
+            var uiTick = 0
+            try {
+                while (connected.get()) {
+                    val localUs = System.nanoTime() / 1000L
+                    NativeEngine.nativePullAudio(nativePtr, pcm, frameSamples, localUs)
+                    track.write(pcm, 0, pcm.size)
+
+                    if (++uiTick % 8 == 0) {
+                        val stats = NativeEngine.nativeGetStats(nativePtr)
+                        _state.value = _state.value.copy(
+                            rttMs = stats[0],
+                            driftMs = stats[1],
+                            queuedFrames = stats[2].toInt(),
+                            packetsReceived = stats[3].toLong(),
+                            peakLevel = stats[4].toFloat()
+                        )
+                    }
+                }
+            } finally {
+                track.stop()
+                track.release()
+            }
+        }.apply {
+            name = "SyncSonicAudioPlay"
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    private fun disconnect() {
+        if (!connected.getAndSet(false)) return
+        audioSocket?.close()
+        receiverThread?.join(500)
+        playbackThread?.join(500)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        _state.value = _state.value.copy(connected = false, statusText = "Disconnected", peakLevel = 0f)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val ch = NotificationChannel(
+                "syncsonic_channel",
+                "SyncSonic Audio Mesh",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            nm.createNotificationChannel(ch)
+        }
+    }
+}

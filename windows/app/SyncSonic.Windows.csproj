@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>SyncSonic</AssemblyName>
+    <RootNamespace>SyncSonic.Windows</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationIcon>Assets\syncsonic.ico</ApplicationIcon>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\logo.jpg" />
+    <Resource Include="Assets\syncsonic.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\engine\build\syncsonic_engine.dll" Condition="Exists('..\engine\build\syncsonic_engine.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>syncsonic_engine.dll</Link>
+    </None>
+  </ItemGroup>
+</Project>

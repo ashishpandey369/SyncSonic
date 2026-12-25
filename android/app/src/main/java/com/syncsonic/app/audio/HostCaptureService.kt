@@ -1,0 +1,290 @@
+package com.syncsonic.app.audio
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.sin
+
+data class HostState(
+    val broadcasting: Boolean = false,
+    val roomName: String = "Android SyncSonic",
+    val clientCount: Int = 0,
+    val statusText: String = "Host idle"
+)
+
+class HostCaptureService : Service() {
+
+    companion object {
+        const val ACTION_START_TONE_HOST = "com.syncsonic.HOST_TONE"
+        const val ACTION_START_CAPTURE_HOST = "com.syncsonic.HOST_CAPTURE"
+        const val ACTION_STOP_HOST = "com.syncsonic.HOST_STOP"
+        const val EXTRA_ROOM_NAME = "room_name"
+        const val EXTRA_PIN = "pin"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
+
+        private val _state = MutableStateFlow(HostState())
+        val state: StateFlow<HostState> = _state.asStateFlow()
+    }
+
+    private data class ClientEndpoint(
+        val sessionId: Int,
+        val name: String,
+        val address: InetAddress,
+        var audioPort: Int,
+        var lastSeenMs: Long
+    )
+
+    private val running = AtomicBoolean(false)
+    private val clients = ConcurrentHashMap<String, ClientEndpoint>()
+    private val nextSession = AtomicInteger(200)
+    private val seqGen = AtomicInteger(0)
+
+    private var ctrlSocket: DatagramSocket? = null
+    private var audioSocket: DatagramSocket? = null
+    private var mediaProjection: MediaProjection? = null
+
+    private var roomName = "Android SyncSonic"
+    private var pin = ""
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP_HOST -> stopHosting()
+            ACTION_START_TONE_HOST -> {
+                roomName = intent.getStringExtra(EXTRA_ROOM_NAME)?.ifBlank { null } ?: "Android SyncSonic"
+                pin = intent.getStringExtra(EXTRA_PIN) ?: ""
+                startHosting(useSystemCapture = false, resultCode = 0, resultData = null)
+            }
+            ACTION_START_CAPTURE_HOST -> {
+                roomName = intent.getStringExtra(EXTRA_ROOM_NAME)?.ifBlank { null } ?: "Android SyncSonic"
+                pin = intent.getStringExtra(EXTRA_PIN) ?: ""
+                val rc = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
+                startHosting(useSystemCapture = true, resultCode = rc, resultData = data)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopHosting()
+        super.onDestroy()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startHosting(useSystemCapture: Boolean, resultCode: Int, resultData: Intent?) {
+        stopHosting()
+        ensureChannel()
+        val notif = NotificationCompat.Builder(this, "syncsonic_host_channel")
+            .setContentTitle("SyncSonic Broadcasting")
+            .setContentText("Room: $roomName")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
+        startForeground(1002, notif)
+
+        running.set(true)
+        _state.value = HostState(true, roomName, 0, if (useSystemCapture) "Streaming Android System Audio" else "Streaming Built-in Test Tone")
+
+        val cSock = DatagramSocket(SyncProtocol.DEFAULT_CONTROL_PORT).apply {
+            broadcast = true
+            soTimeout = 150
+        }
+        val aSock = DatagramSocket(SyncProtocol.DEFAULT_AUDIO_PORT).apply {
+            soTimeout = 150
+        }
+        ctrlSocket = cSock
+        audioSocket = aSock
+
+        // Control loop (Join / Leave / Heartbeat)
+        Thread {
+            val buf = ByteArray(1024)
+            while (running.get()) {
+                try {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    cSock.receive(pkt)
+                    val hdr = SyncProtocol.parseHeader(pkt.data, pkt.length) ?: continue
+                    val key = pkt.address.hostAddress ?: continue
+                    when (hdr.type) {
+                        SyncProtocol.TYPE_JOIN_REQUEST -> {
+                            val req = SyncProtocol.parseJoinRequest(pkt.data, pkt.length) ?: continue
+                            val accepted = pin.isEmpty() || pin == req.second
+                            val sid = if (accepted) nextSession.incrementAndGet() else 0
+                            if (accepted) {
+                                clients[key] = ClientEndpoint(sid, req.first, pkt.address, pkt.port, System.currentTimeMillis())
+                            }
+                            val ack = SyncProtocol.buildJoinAck(
+                                accepted, 1, 2, 48000, sid, System.nanoTime() / 1000L,
+                                if (accepted) "Connected" else "Invalid PIN"
+                            )
+                            cSock.send(DatagramPacket(ack, ack.size, pkt.address, pkt.port))
+                            _state.value = _state.value.copy(clientCount = clients.size)
+                        }
+                        SyncProtocol.TYPE_HEARTBEAT -> {
+                            clients[key]?.lastSeenMs = System.currentTimeMillis()
+                        }
+                        SyncProtocol.TYPE_LEAVE -> {
+                            clients.remove(key)
+                            _state.value = _state.value.copy(clientCount = clients.size)
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
+
+        // ClockPong responder
+        Thread {
+            val buf = ByteArray(512)
+            while (running.get()) {
+                try {
+                    val pkt = DatagramPacket(buf, buf.size)
+                    aSock.receive(pkt)
+                    val t2 = System.nanoTime() / 1000L
+                    val ping = SyncProtocol.parseClockSync(pkt.data, pkt.length) ?: continue
+                    val key = pkt.address.hostAddress
+                    if (key != null) {
+                        clients[key]?.apply {
+                            audioPort = pkt.port
+                            lastSeenMs = System.currentTimeMillis()
+                        }
+                    }
+                    val pong = SyncProtocol.buildClockSync(SyncProtocol.TYPE_CLOCK_PONG, ping.seq, ping.t1, t2, System.nanoTime() / 1000L)
+                    aSock.send(DatagramPacket(pong, pong.size, pkt.address, pkt.port))
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
+
+        // Discovery beacon
+        Thread {
+            val bcastAddr = InetAddress.getByName("255.255.255.255")
+            while (running.get()) {
+                try {
+                    val beacon = SyncProtocol.buildDiscoveryBeacon(
+                        roomName, SyncProtocol.DEFAULT_AUDIO_PORT, pin.isNotEmpty(), 1, 48000, 2, clients.size
+                    )
+                    cSock.send(DatagramPacket(beacon, beacon.size, bcastAddr, SyncProtocol.DEFAULT_CONTROL_PORT))
+                } catch (_: Exception) {
+                }
+                Thread.sleep(1000)
+            }
+        }.start()
+
+        // Audio Capture + Broadcast loop
+        Thread {
+            val frameSamples = 480
+            val pcm = ShortArray(frameSamples * 2)
+            var record: AudioRecord? = null
+
+            if (useSystemCapture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && resultData != null) {
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                mediaProjection = mpm.getMediaProjection(resultCode, resultData)
+                val proj = mediaProjection
+                if (proj != null) {
+                    val cfg = AudioPlaybackCaptureConfiguration.Builder(proj)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .build()
+                    record = AudioRecord.Builder()
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(48000)
+                                .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(frameSamples * 4 * 4)
+                        .setAudioPlaybackCaptureConfig(cfg)
+                        .build()
+                    record.startRecording()
+                }
+            }
+
+            var phaseL = 0.0
+            var phaseR = 0.0
+            val incL = 2.0 * Math.PI * 440.0 / 48000.0
+            val incR = 2.0 * Math.PI * 554.365 / 48000.0
+
+            try {
+                while (running.get()) {
+                    if (record != null) {
+                        val read = record.read(pcm, 0, pcm.size)
+                        if (read <= 0) continue
+                    } else {
+                        for (f in 0 until frameSamples) {
+                            pcm[f * 2] = (sin(phaseL) * 7000.0).toInt().toShort()
+                            pcm[f * 2 + 1] = (sin(phaseR) * 7000.0).toInt().toShort()
+                            phaseL += incL
+                            phaseR += incR
+                        }
+                        Thread.sleep(10)
+                    }
+
+                    if (clients.isNotEmpty()) {
+                        val ptsUs = (System.nanoTime() / 1000L) + 80_000L
+                        val pktBytes = NativeEngine.nativeEncodeAudioFrame(
+                            pcm, frameSamples, seqGen.getAndIncrement(), ptsUs, 1
+                        )
+                        if (pktBytes != null) {
+                            clients.values.forEach { client ->
+                                try {
+                                    aSock.send(DatagramPacket(pktBytes, pktBytes.size, client.address, client.audioPort))
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                record?.stop()
+                record?.release()
+            }
+        }.start()
+    }
+
+    private fun stopHosting() {
+        if (!running.getAndSet(false)) return
+        ctrlSocket?.close()
+        audioSocket?.close()
+        mediaProjection?.stop()
+        mediaProjection = null
+        clients.clear()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        _state.value = HostState(false, roomName, 0, "Host idle")
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel("syncsonic_host_channel", "SyncSonic Broadcast Host", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+    }
+}

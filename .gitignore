@@ -1,0 +1,27 @@
+# Build outputs
+build/
+dist/
+release/
+**/build/
+**/bin/
+**/obj/
+**/.gradle/
+**/.cxx/
+*.exe
+*.dll
+*.so
+*.a
+*.lib
+*.apk
+*.aab
+*.log
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+android/local.properties
