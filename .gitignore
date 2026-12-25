@@ -8,6 +8,7 @@ release/
 **/.gradle/
 **/.cxx/
 *.exe
+!downloads/SyncSonic.exe
 *.dll
 *.so
 *.a
