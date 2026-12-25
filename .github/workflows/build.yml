@@ -36,7 +36,14 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK & NDK Packages
+        run: |
+          SDK_MGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MGR" ]; then
+            SDK_MGR=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)
+          fi
+          yes | "$SDK_MGR" --licenses >/dev/null 2>&1 || true
+          "$SDK_MGR" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -44,7 +51,7 @@ jobs:
       - name: Test & Build Debug APK
         run: |
           cd android
-          gradle testDebugUnitTest assembleDebug
+          gradle testDebugUnitTest assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: SyncSonic-Android-APK
@@ -52,7 +59,7 @@ jobs:
 
   release:
     needs: [ windows, android ]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,4 +73,3 @@ jobs:
           files: |
             artifacts/SyncSonic-Windows-x64/SyncSonic.exe
             artifacts/SyncSonic-Android-APK/app-debug.apk
-

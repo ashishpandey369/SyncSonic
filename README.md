@@ -2,6 +2,10 @@
 
 Cross-platform multi-Bluetooth & synchronized Wi-Fi audio streaming for **Windows** and **Android**, powered by a shared **C++20 real-time audio & clock-sync core**.
 
+## Direct Downloads
+- **Windows App (`.exe` in repo — requires .NET 9 Desktop Runtime):** [`downloads/SyncSonic.exe`](downloads/SyncSonic.exe)
+- **Windows Standalone `.exe` (zero-dependency) & Android `.apk`:** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
+
 ## Architecture
 - [`core/`](core/): Shared OS-independent C++20 engine
   - `SpscRingBuffer`: lock-free single-producer/single-consumer audio buffers
