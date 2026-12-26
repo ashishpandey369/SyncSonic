@@ -1,15 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WinForms = System.Windows.Forms;
 using Color = System.Windows.Media.Color;
+using Brushes = System.Windows.Media.Brushes;
 
 namespace SyncSonic.Windows;
 
@@ -24,15 +27,30 @@ public partial class MainWindow : Window
     private bool _suppressEvents;
     private bool _reallyExiting;
 
+    private string _selectedMood = "All";
+    private int _radioOffset;
+    private string _radioLangFilter = "";
+    private MusicTrackItem? _currentTrack;
+    private List<MusicTrackItem> _currentQueue = new();
+
     public ObservableCollection<EndpointViewModel> Endpoints { get; } = new();
     public ObservableCollection<NetworkClientViewModel> NetworkClients { get; } = new();
     public ObservableCollection<SourceDeviceOption> SourceOptions { get; } = new();
 
+    public ObservableCollection<MusicTrackItem> TrendingTracks { get; } = new();
+    public ObservableCollection<MusicTrackItem> TopPicksTracks { get; } = new();
+    public ObservableCollection<MusicTrackItem> RadioStations { get; } = new();
+    public ObservableCollection<MusicTrackItem> LibraryTracks { get; } = new();
+    public ObservableCollection<MusicTrackItem> SearchTracks { get; } = new();
+    public ObservableCollection<MusicTrackItem> SearchRadios { get; } = new();
+    public ObservableCollection<LyricLine> SyncedLyrics { get; } = new();
+    public ObservableCollection<LanguageTileViewModel> LanguageTiles { get; } = new();
+
     public MainWindow()
     {
         InitializeComponent();
-        Width = Math.Min(980, SystemParameters.WorkArea.Width * 0.92);
-        Height = Math.Min(640, SystemParameters.WorkArea.Height * 0.90);
+        Width = Math.Min(1060, SystemParameters.WorkArea.Width * 0.92);
+        Height = Math.Min(680, SystemParameters.WorkArea.Height * 0.90);
 
         _engine = NativeBridge.ss_create();
         _settings = SettingsStore.Load();
@@ -41,15 +59,41 @@ public partial class MainWindow : Window
         NetworkClientsList.ItemsSource = NetworkClients;
         SourceCombo.ItemsSource = SourceOptions;
 
+        TopPicksList.ItemsSource = TopPicksTracks;
+        TrendingList.ItemsSource = TrendingTracks;
+        ExploreTracksList.ItemsSource = TrendingTracks;
+        RadioStationsList.ItemsSource = RadioStations;
+        LibraryTracksList.ItemsSource = LibraryTracks;
+        SearchTracksList.ItemsSource = SearchTracks;
+        SearchRadioList.ItemsSource = SearchRadios;
+        LyricsList.ItemsSource = SyncedLyrics;
+        LanguageTilesList.ItemsSource = LanguageTiles;
+
         RoomNameBox.Text = _settings.RoomName;
         PinBox.Text = _settings.Pin;
         CodecCombo.SelectedIndex = Math.Clamp(_settings.CodecIndex, 0, 1);
 
+        _suppressEvents = true;
+        GlassCheck.IsChecked = _settings.LiquidGlass;
+        PerfGlassCheck.IsChecked = _settings.BetterGlassPerf;
+        ReduceBlurCheck.IsChecked = _settings.ReduceDynamicBlur;
+        ReduceAnimCheck.IsChecked = _settings.ReduceAnimation;
+        BlurLyricsCheck.IsChecked = _settings.BlurUnfocusedLyrics;
+        _suppressEvents = false;
+
+        BuildMoodAndGenreChips();
         SetupTrayIcon();
         RefreshDevices();
         RefreshLocalIps();
+        RefreshLibrary();
+        UpdateLanguageLabels();
 
-        _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        if (!_settings.HasSelectedLanguages)
+        {
+            ShowLanguagePicker(allowCancel: false);
+        }
+
+        _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _uiTimer.Tick += UiTimer_Tick;
         _uiTimer.Start();
 
@@ -60,7 +104,12 @@ public partial class MainWindow : Window
             SaveCurrentSettings();
         };
 
-        Loaded += async (_, _) => await CheckForUpdatesOnStartupAsync();
+        Loaded += async (_, _) =>
+        {
+            await LoadHomeFeedAsync();
+            await LoadRadioAsync(reset: true);
+            await CheckForUpdatesOnStartupAsync();
+        };
 
         Closing += (_, e) =>
         {
@@ -78,66 +127,319 @@ public partial class MainWindow : Window
         };
     }
 
-    private async Task CheckForUpdatesOnStartupAsync()
+    private void BuildMoodAndGenreChips()
     {
-        var curVer = UpdateChecker.CurrentVersion.ToString(3);
-        VersionBadgeTxt.Text = $"v{curVer} • Checking...";
-
-        _availableUpdate = await UpdateChecker.CheckForUpdateAsync();
-        if (_availableUpdate != null)
+        MoodChipsPanel.Children.Clear();
+        foreach (var mood in MusicCatalogService.MoodCategories)
         {
-            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x23, 0x08));
-            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD2, 0x99, 0x22));
-            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
-            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
-            VersionBadgeTxt.Text = $"Update Available ({_availableUpdate.TagName})";
-
-            var lastPrompt = _settings.LastUpdatePromptUtc;
-            bool weekElapsed = !lastPrompt.HasValue || (DateTime.UtcNow - lastPrompt.Value) >= TimeSpan.FromDays(7);
-            if (weekElapsed && IsVisible)
+            bool active = mood == _selectedMood;
+            var btn = new System.Windows.Controls.Button
             {
-                _settings.LastUpdatePromptUtc = DateTime.UtcNow;
-                SettingsStore.Save(_settings);
-                ShowUpdateDialog(_availableUpdate);
-            }
+                Content = mood,
+                Style = (Style)FindResource("PillBtn"),
+                Padding = new Thickness(12, 5, 12, 5),
+                Margin = new Thickness(0, 0, 6, 0),
+                Background = active ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF)),
+                Foreground = active ? Brushes.Black : Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                Tag = mood
+            };
+            btn.Click += async (_, _) =>
+            {
+                _selectedMood = mood;
+                BuildMoodAndGenreChips();
+                await LoadHomeFeedAsync();
+            };
+            MoodChipsPanel.Children.Add(btn);
+        }
+
+        ExploreGenresPanel.Children.Clear();
+        foreach (var g in _settings.PreferredLanguages.Concat(new[] { "Electronic", "Hip-Hop", "Lo-Fi", "Pop", "Acoustic", "Rock" }).Distinct())
+        {
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = g,
+                Style = (Style)FindResource("SecondaryBtn"),
+                Padding = new Thickness(14, 8, 14, 8),
+                Margin = new Thickness(0, 0, 8, 8)
+            };
+            btn.Click += async (_, _) =>
+            {
+                SwitchNavTab(4);
+                GlobalSearchBox.Text = g;
+                await RunGlobalSearchAsync(g);
+            };
+            ExploreGenresPanel.Children.Add(btn);
+        }
+
+        RadioLangChipsPanel.Children.Clear();
+        foreach (var lang in _settings.PreferredLanguages)
+        {
+            bool sel = _radioLangFilter == lang;
+            var btn = new System.Windows.Controls.Button
+            {
+                Content = lang,
+                Style = (Style)FindResource("PillBtn"),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 6, 4),
+                Background = sel ? new SolidColorBrush(Color.FromRgb(0x1F, 0x6F, 0xEB)) : new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+                Foreground = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1)
+            };
+            btn.Click += async (_, _) =>
+            {
+                _radioLangFilter = (_radioLangFilter == lang) ? "" : lang;
+                BuildMoodAndGenreChips();
+                await LoadRadioAsync(reset: true);
+            };
+            RadioLangChipsPanel.Children.Add(btn);
+        }
+    }
+
+    private void UpdateLanguageLabels()
+    {
+        ActiveLanguagesTxt.Text = string.Join(", ", _settings.PreferredLanguages);
+        HomeLangBtn.Content = "Languages: " + string.Join(", ", _settings.PreferredLanguages.Take(2));
+    }
+
+    private void ShowLanguagePicker(bool allowCancel)
+    {
+        LanguageTiles.Clear();
+        foreach (var lang in MusicCatalogService.SupportedLanguages)
+        {
+            LanguageTiles.Add(new LanguageTileViewModel
+            {
+                Name = lang,
+                Selected = _settings.PreferredLanguages.Contains(lang, StringComparer.OrdinalIgnoreCase)
+            });
+        }
+        LangCancelBtn.Visibility = allowCancel ? Visibility.Visible : Visibility.Collapsed;
+        LanguagePickerOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void LanguageTile_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is LanguageTileViewModel tile)
+        {
+            tile.Selected = !tile.Selected;
+        }
+    }
+
+    private void OpenLanguagePicker_Click(object sender, RoutedEventArgs e) => ShowLanguagePicker(allowCancel: true);
+    private void LangCancelBtn_Click(object sender, RoutedEventArgs e) => LanguagePickerOverlay.Visibility = Visibility.Collapsed;
+
+    private async void LangConfirmBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var picked = LanguageTiles.Where(t => t.Selected).Select(t => t.Name).ToList();
+        if (picked.Count == 0) picked.Add("English");
+
+        _settings.HasSelectedLanguages = true;
+        _settings.PreferredLanguages = picked;
+        SaveCurrentSettings();
+        UpdateLanguageLabels();
+        BuildMoodAndGenreChips();
+        LanguagePickerOverlay.Visibility = Visibility.Collapsed;
+
+        await LoadHomeFeedAsync();
+        await LoadRadioAsync(reset: true);
+    }
+
+    private async Task LoadHomeFeedAsync()
+    {
+        var list = await MusicCatalogService.FetchTrendingAsync(_settings.PreferredLanguages, _selectedMood);
+        TrendingTracks.Clear();
+        TopPicksTracks.Clear();
+        foreach (var t in list) TrendingTracks.Add(t);
+        foreach (var t in list.Take(8)) TopPicksTracks.Add(t);
+    }
+
+    private async Task LoadRadioAsync(bool reset)
+    {
+        if (reset) _radioOffset = 0;
+        var batch = await MusicCatalogService.FetchRadioStationsAsync(RadioSearchBox.Text, _radioLangFilter, _radioOffset, 80);
+        if (reset) RadioStations.Clear();
+        foreach (var st in batch) RadioStations.Add(st);
+        _radioOffset += batch.Count;
+        LoadMoreRadioBtn.Content = $"Load More Radio Channels ({RadioStations.Count} loaded)";
+    }
+
+    private void RefreshLibrary()
+    {
+        LibraryFolderHint.Text = $"Folder: {MusicCatalogService.DownloadsFolder}";
+        var items = MusicCatalogService.ScanLocalLibrary();
+        LibraryTracks.Clear();
+        foreach (var i in items) LibraryTracks.Add(i);
+    }
+
+    private void NavTab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && int.TryParse(fe.Tag?.ToString(), out int tab))
+        {
+            SwitchNavTab(tab);
+        }
+    }
+
+    private void SwitchNavTab(int tab)
+    {
+        HomeView.Visibility = tab == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ExploreView.Visibility = tab == 1 ? Visibility.Visible : Visibility.Collapsed;
+        RadioView.Visibility = tab == 2 ? Visibility.Visible : Visibility.Collapsed;
+        LibraryView.Visibility = tab == 3 ? Visibility.Visible : Visibility.Collapsed;
+        SearchView.Visibility = tab == 4 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsMultiEarView.Visibility = tab == 5 ? Visibility.Visible : Visibility.Collapsed;
+
+        var navBtns = new[] { NavHomeBtn, NavExploreBtn, NavRadioBtn, NavLibraryBtn, NavSearchBtn };
+        for (int i = 0; i < navBtns.Length; i++)
+        {
+            bool active = i == tab;
+            navBtns[i].Background = active ? new SolidColorBrush(Color.FromArgb(0x38, 0x38, 0xBD, 0xF8)) : Brushes.Transparent;
+            navBtns[i].Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+            navBtns[i].FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
+        }
+    }
+
+    private async void TrackTile_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not MusicTrackItem item) return;
+        await PlayMusicItemAsync(item);
+    }
+
+    private async Task PlayMusicItemAsync(MusicTrackItem item)
+    {
+        _currentTrack = item;
+        if (TrendingTracks.Contains(item)) _currentQueue = TrendingTracks.ToList();
+        else if (RadioStations.Contains(item)) _currentQueue = RadioStations.ToList();
+        else if (LibraryTracks.Contains(item)) _currentQueue = LibraryTracks.ToList();
+        else if (SearchTracks.Contains(item)) _currentQueue = SearchTracks.ToList();
+
+        MiniTitleTxt.Text = item.Title;
+        MiniArtistTxt.Text = item.IsRadio ? $"LIVE RADIO • {item.Genre}" : item.Artist;
+        MiniPlayPauseBtn.Content = "Pause";
+
+        if (item.ArtworkUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            try { MiniArtImg.Source = new BitmapImage(new Uri(item.ArtworkUrl)); } catch { }
         }
         else
         {
-            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x16, 0x38, 0x26));
-            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x43));
-            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
-            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
-            VersionBadgeTxt.Text = $"v{curVer} • Latest";
+            MiniArtImg.Source = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png"));
+        }
+
+        // Switch engine to In-App Media mode and play directly through SyncSonic's multi-BT + Wi-Fi mesh!
+        NativeBridge.ss_media_play(_engine, string.IsNullOrEmpty(item.LocalPath) ? item.StreamUrl : item.LocalPath);
+        UpdateLiveStatusPill(true);
+
+        SyncedLyrics.Clear();
+        if (!item.IsRadio)
+        {
+            var lrc = await MusicCatalogService.FetchSyncedLyricsAsync(item.Title, item.Artist);
+            foreach (var l in lrc) SyncedLyrics.Add(l);
         }
     }
 
-    private void ShowUpdateDialog(UpdateReleaseInfo info)
+    private async void SaveTrackBtn_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new UpdateDialog(info, () =>
+        e.Handled = true;
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not MusicTrackItem item) return;
+        btn.IsEnabled = false;
+        btn.Content = "0%";
+        try
         {
-            _reallyExiting = true;
-            SaveCurrentSettings();
-            _uiTimer.Stop();
-            _trayIcon?.Dispose();
-            NativeBridge.ss_destroy(_engine);
-            System.Windows.Application.Current.Shutdown();
-        })
+            var prog = new Progress<double>(pct => btn.Content = $"{pct:F0}%");
+            await MusicCatalogService.DownloadTrackAsync(item, prog);
+            btn.Content = "Saved";
+            RefreshLibrary();
+        }
+        catch
         {
-            Owner = this
-        };
-        dlg.ShowDialog();
+            btn.Content = "Retry";
+            btn.IsEnabled = true;
+        }
     }
 
-    private async void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
+    private void MiniPlayPauseBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_availableUpdate != null)
+        NativeBridge.ss_media_get_status(_engine, out var st);
+        if (st.active == 0 && _currentTrack != null)
         {
-            ShowUpdateDialog(_availableUpdate);
+            _ = PlayMusicItemAsync(_currentTrack);
             return;
         }
-        VersionBadgeBtn.IsEnabled = false;
-        await CheckForUpdatesOnStartupAsync();
-        VersionBadgeBtn.IsEnabled = true;
+        if (st.paused != 0)
+        {
+            NativeBridge.ss_media_resume(_engine);
+            MiniPlayPauseBtn.Content = "Pause";
+        }
+        else
+        {
+            NativeBridge.ss_media_pause(_engine);
+            MiniPlayPauseBtn.Content = "Play";
+        }
+    }
+
+    private async void MiniNextBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentTrack == null || _currentQueue.Count == 0) return;
+        int idx = _currentQueue.FindIndex(x => x.Id == _currentTrack.Id);
+        var next = _currentQueue[(idx + 1) % _currentQueue.Count];
+        await PlayMusicItemAsync(next);
+    }
+
+    private void MiniSeekSlider_Released(object sender, MouseButtonEventArgs e)
+    {
+        NativeBridge.ss_media_seek(_engine, (long)MiniSeekSlider.Value);
+    }
+
+    private void MiniLyricsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        LyricsTitleTxt.Text = _currentTrack?.Title ?? "Lyrics";
+        LyricsSubtitleTxt.Text = _currentTrack != null ? $"{_currentTrack.Artist} • Synced via LRCLIB" : "Play a track to view lyrics";
+        LyricsOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void CloseLyricsBtn_Click(object sender, RoutedEventArgs e) => LyricsOverlay.Visibility = Visibility.Collapsed;
+
+    private async void RadioSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (RadioSearchBox.Text.Length >= 3 || RadioSearchBox.Text.Length == 0)
+        {
+            await LoadRadioAsync(reset: true);
+        }
+    }
+
+    private async void RadioSearchBtn_Click(object sender, RoutedEventArgs e) => await LoadRadioAsync(reset: true);
+    private async void LoadMoreRadioBtn_Click(object sender, RoutedEventArgs e) => await LoadRadioAsync(reset: false);
+    private void RefreshLibraryBtn_Click(object sender, RoutedEventArgs e) => RefreshLibrary();
+
+    private async void GlobalSearchBtn_Click(object sender, RoutedEventArgs e) => await RunGlobalSearchAsync(GlobalSearchBox.Text);
+    private async void GlobalSearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) await RunGlobalSearchAsync(GlobalSearchBox.Text);
+    }
+
+    private async Task RunGlobalSearchAsync(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return;
+        var tTask = MusicCatalogService.SearchAudiusAsync(query, 30);
+        var rTask = MusicCatalogService.FetchRadioStationsAsync(query: query, offset: 0, limit: 40);
+        await Task.WhenAll(tTask, rTask);
+        SearchTracks.Clear();
+        foreach (var t in tTask.Result) SearchTracks.Add(t);
+        SearchRadios.Clear();
+        foreach (var r in rTask.Result) SearchRadios.Add(r);
+    }
+
+    private void AppearanceToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressEvents) return;
+        _settings.LiquidGlass = GlassCheck.IsChecked == true;
+        _settings.BetterGlassPerf = PerfGlassCheck.IsChecked == true;
+        _settings.ReduceDynamicBlur = ReduceBlurCheck.IsChecked == true;
+        _settings.ReduceAnimation = ReduceAnimCheck.IsChecked == true;
+        _settings.BlurUnfocusedLyrics = BlurLyricsCheck.IsChecked == true;
+        ScheduleSettingsSave();
     }
 
     private void SetupTrayIcon()
@@ -145,7 +447,7 @@ public partial class MainWindow : Window
         try
         {
             var exePath = Environment.ProcessPath;
-            var icon = (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+            var icon = (!string.IsNullOrEmpty(exePath) && System.IO.File.Exists(exePath))
                 ? System.Drawing.Icon.ExtractAssociatedIcon(exePath)
                 : null;
 
@@ -180,6 +482,59 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        var curVer = UpdateChecker.CurrentVersion.ToString(3);
+        VersionBadgeTxt.Text = $"v{curVer} • Checking...";
+        _availableUpdate = await UpdateChecker.CheckForUpdateAsync();
+        if (_availableUpdate != null)
+        {
+            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x23, 0x08));
+            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD2, 0x99, 0x22));
+            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
+            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
+            VersionBadgeTxt.Text = $"Update Available ({_availableUpdate.TagName})";
+
+            var lastPrompt = _settings.LastUpdatePromptUtc;
+            if ((!lastPrompt.HasValue || (DateTime.UtcNow - lastPrompt.Value) >= TimeSpan.FromDays(7)) && IsVisible)
+            {
+                _settings.LastUpdatePromptUtc = DateTime.UtcNow;
+                SaveCurrentSettings();
+                ShowUpdateDialog(_availableUpdate);
+            }
+        }
+        else
+        {
+            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x16, 0x38, 0x26));
+            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x43));
+            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
+            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
+            VersionBadgeTxt.Text = $"v{curVer} • Latest";
+        }
+    }
+
+    private void ShowUpdateDialog(UpdateReleaseInfo info)
+    {
+        var dlg = new UpdateDialog(info, () =>
+        {
+            _reallyExiting = true;
+            SaveCurrentSettings();
+            _uiTimer.Stop();
+            _trayIcon?.Dispose();
+            NativeBridge.ss_destroy(_engine);
+            System.Windows.Application.Current.Shutdown();
+        }) { Owner = this };
+        dlg.ShowDialog();
+    }
+
+    private async void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_availableUpdate != null) { ShowUpdateDialog(_availableUpdate); return; }
+        VersionBadgeBtn.IsEnabled = false;
+        await CheckForUpdatesOnStartupAsync();
+        VersionBadgeBtn.IsEnabled = true;
+    }
+
     private void SaveCurrentSettings()
     {
         _settings.RoomName = RoomNameBox.Text.Trim();
@@ -205,6 +560,12 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
     }
 
+    private void ScheduleSettingsSave()
+    {
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
     private void RefreshLocalIps()
     {
         var sb = new StringBuilder(256);
@@ -219,17 +580,12 @@ public partial class MainWindow : Window
         {
             var devArr = new SSDeviceInfo[32];
             int count = NativeBridge.ss_list_devices(_engine, 0, devArr, devArr.Length);
-
             var existingMap = Endpoints.ToDictionary(e => e.Id, e => e);
             Endpoints.Clear();
             SourceOptions.Clear();
 
-            SourceOptions.Add(new SourceDeviceOption
-            {
-                Id = "",
-                DisplayName = "Windows System Audio (Default Output Loopback)",
-                SourceMode = 0
-            });
+            SourceOptions.Add(new SourceDeviceOption { Id = "__IN_APP__", DisplayName = "SyncSonic In-App Music Player", SourceMode = 2 });
+            SourceOptions.Add(new SourceDeviceOption { Id = "", DisplayName = "Windows System Audio (Default Loopback)", SourceMode = 0 });
 
             for (int i = 0; i < count; i++)
             {
@@ -240,13 +596,7 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    var vm = new EndpointViewModel
-                    {
-                        Id = d.id,
-                        Name = d.name,
-                        IsBluetooth = d.is_bluetooth != 0,
-                        IsDefault = d.is_default != 0
-                    };
+                    var vm = new EndpointViewModel { Id = d.id, Name = d.name, IsBluetooth = d.is_bluetooth != 0, IsDefault = d.is_default != 0 };
                     if (_settings.Endpoints.TryGetValue(d.id, out var saved))
                     {
                         vm.Enabled = saved.Enabled;
@@ -259,31 +609,23 @@ public partial class MainWindow : Window
                         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref p);
                         NativeBridge.ss_set_output_enabled(_engine, vm.Id, vm.Enabled ? 1 : 0);
                     }
+                    else if (d.is_bluetooth != 0 || d.is_default != 0)
+                    {
+                        vm.Enabled = true;
+                        NativeBridge.ss_set_output_enabled(_engine, vm.Id, 1);
+                    }
                     Endpoints.Add(vm);
                 }
-
-                SourceOptions.Add(new SourceDeviceOption
-                {
-                    Id = d.id,
-                    DisplayName = $"Loopback: {d.name}",
-                    SourceMode = 0
-                });
+                SourceOptions.Add(new SourceDeviceOption { Id = d.id, DisplayName = $"Loopback: {d.name}", SourceMode = 0 });
             }
 
-            SourceOptions.Add(new SourceDeviceOption
-            {
-                Id = "__TEST_TONE__",
-                DisplayName = "Built-in Stereo Test Tone (440Hz / 554Hz)",
-                SourceMode = 1
-            });
-
+            SourceOptions.Add(new SourceDeviceOption { Id = "__TEST_TONE__", DisplayName = "Built-in Stereo Test Tone (440Hz / 554Hz)", SourceMode = 1 });
             var matchIdx = SourceOptions.ToList().FindIndex(s => s.Id == _settings.SourceId && s.SourceMode == _settings.SourceMode);
             SourceCombo.SelectedIndex = matchIdx >= 0 ? matchIdx : 0;
             if (SourceCombo.SelectedItem is SourceDeviceOption sel)
             {
-                NativeBridge.ss_set_source(_engine, sel.SourceMode, sel.SourceMode == 1 ? "" : sel.Id);
+                NativeBridge.ss_set_source(_engine, sel.SourceMode, sel.SourceMode == 0 ? sel.Id : "");
             }
-            OutputCountTxt.Text = $"{Endpoints.Count} audio endpoint(s)";
         }
         finally
         {
@@ -291,10 +633,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateLiveStatusPill(bool running)
+    {
+        StartStopBtn.Content = running ? "Stop Streaming" : "Start Streaming";
+        StartStopBtn.Background = new SolidColorBrush(running ? Color.FromRgb(0xDA, 0x36, 0x33) : Color.FromRgb(0x23, 0x86, 0x36));
+        StatusPillTxt.Text = running ? "STREAMING LIVE" : "READY";
+        StatusPillTxt.Foreground = new SolidColorBrush(running ? Color.FromRgb(0x3F, 0xB9, 0x50) : Color.FromRgb(0x94, 0xA3, 0xB8));
+    }
+
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
         if (_engine == IntPtr.Zero) return;
-
         if (NativeBridge.ss_poll_devices_changed(_engine) != 0)
         {
             RefreshDevices();
@@ -302,6 +651,19 @@ public partial class MainWindow : Window
         }
 
         CapturePeakBar.Value = Math.Clamp(NativeBridge.ss_get_capture_peak(_engine) * 100.0, 0.0, 100.0);
+
+        NativeBridge.ss_media_get_status(_engine, out var mst);
+        if (mst.active != 0)
+        {
+            MiniPosTxt.Text = TimeSpan.FromMilliseconds(Math.Max(0, mst.position_ms)).ToString(@"m\:ss");
+            MiniDurTxt.Text = mst.duration_ms > 0 ? TimeSpan.FromMilliseconds(mst.duration_ms).ToString(@"m\:ss") : "LIVE";
+            if (mst.duration_ms > 0 && !MiniSeekSlider.IsMouseCaptureWithin)
+            {
+                MiniSeekSlider.Maximum = mst.duration_ms;
+                MiniSeekSlider.Value = Math.Clamp(mst.position_ms, 0, mst.duration_ms);
+            }
+            if (mst.eof != 0) MiniNextBtn_Click(this, new RoutedEventArgs());
+        }
 
         var statsArr = new SSEndpointStats[32];
         int n = NativeBridge.ss_get_output_stats(_engine, statsArr, statsArr.Length);
@@ -333,15 +695,15 @@ public partial class MainWindow : Window
                     PacketsSent = clientsArr[i].packets_sent
                 });
             }
-            NetClientsHeader.Text = $"Connected Android Listeners ({cn})";
+            NetClientsHeader.Text = $"Connected Listeners ({cn})";
         }
     }
 
     private void SourceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressEvents || SourceCombo.SelectedItem is not SourceDeviceOption opt) return;
-        NativeBridge.ss_set_source(_engine, opt.SourceMode, opt.SourceMode == 1 ? "" : opt.Id);
-        SaveCurrentSettings();
+        NativeBridge.ss_set_source(_engine, opt.SourceMode, opt.SourceMode == 0 ? opt.Id : "");
+        ScheduleSettingsSave();
     }
 
     private void StartStopBtn_Click(object sender, RoutedEventArgs e)
@@ -349,29 +711,16 @@ public partial class MainWindow : Window
         bool running = NativeBridge.ss_is_engine_running(_engine) != 0;
         if (!running)
         {
-            if (NativeBridge.ss_start_engine(_engine) != 0)
-            {
-                StartStopBtn.Content = "Stop Streaming";
-                StartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0xDA, 0x36, 0x33));
-                StatusPillTxt.Text = "STREAMING LIVE";
-                StatusPillTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
-            }
+            if (NativeBridge.ss_start_engine(_engine) != 0) UpdateLiveStatusPill(true);
         }
         else
         {
             NativeBridge.ss_stop_engine(_engine);
-            StartStopBtn.Content = "Start Streaming";
-            StartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0x23, 0x86, 0x36));
-            StatusPillTxt.Text = "READY";
-            StatusPillTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0x94, 0x9E));
+            UpdateLiveStatusPill(false);
         }
     }
 
-    private void RefreshBtn_Click(object sender, RoutedEventArgs e)
-    {
-        RefreshDevices();
-        RefreshLocalIps();
-    }
+    private void RefreshBtn_Click(object sender, RoutedEventArgs e) { RefreshDevices(); RefreshLocalIps(); }
 
     private void CopyIpBtn_Click(object sender, RoutedEventArgs e)
     {
@@ -381,28 +730,20 @@ public partial class MainWindow : Window
             CopyIpBtn.Content = "Copied!";
             Task.Delay(1500).ContinueWith(_ => Dispatcher.Invoke(() => CopyIpBtn.Content = "Copy IP"));
         }
-        catch
-        {
-        }
+        catch { }
     }
 
     private void GuideBtn_Click(object sender, RoutedEventArgs e)
     {
         System.Windows.MessageBox.Show(
-            "How SyncSonic Streams Audio to Every Ear:\n\n" +
-            "1. PC Multi-Bluetooth Mode:\n" +
-            "   • Pair 2–3 Bluetooth headphones directly to Windows.\n" +
-            "   • Check the boxes next to each earphone, then click 'Start Streaming'.\n" +
-            "   • Use 'Auto-Align All Delays' so different earbuds play in exact sync.\n\n" +
-            "2. Android & Wi-Fi Mesh Mode:\n" +
-            "   • Click 'Start Wi-Fi Room' on the right panel.\n" +
-            "   • Connect Android phones to the same Wi-Fi or PC/Phone Hotspot.\n" +
-            "   • Open SyncSonic on Android — your PC room appears automatically (UDP 47200/47201).\n\n" +
-            "3. Tray Mode:\n" +
-            "   • Closing the window minimizes SyncSonic to the system tray. Right-click the tray icon to Exit.",
-            "SyncSonic Connectivity Guide",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+            "How SyncSonic Streams Music to Every Ear:\n\n" +
+            "1. Built-In Music & 40,000+ Radio Channels:\n" +
+            "   • Play tracks from Home/Explore/Radio/Library and they stream automatically to every enabled Bluetooth/wired earphone and synced Android phone.\n\n" +
+            "2. External Apps (YouTube / Spotify / Movies):\n" +
+            "   • In Every Ear & Settings, switch Audio Source to 'Windows System Audio (Default Loopback)'.\n\n" +
+            "3. Auto-Align Delays:\n" +
+            "   • Click 'Auto-Align Delays' to calibrate mismatched Bluetooth earphone latencies.",
+            "SyncSonic Connectivity Guide", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void WhisperBtn_Click(object sender, RoutedEventArgs e)
@@ -411,15 +752,6 @@ public partial class MainWindow : Window
         bool next = !active;
         NativeBridge.ss_set_whisper_mic(_engine, next ? 1 : 0, "");
         WhisperBtn.Content = next ? "Whisper Mic: ON (Ducking)" : "Whisper Mic: OFF";
-        WhisperBtn.Background = new SolidColorBrush(next
-            ? Color.FromRgb(0x89, 0x57, 0xE5)
-            : Color.FromRgb(0x21, 0x26, 0x2D));
-    }
-
-    private void ScheduleSettingsSave()
-    {
-        _saveTimer.Stop();
-        _saveTimer.Start();
     }
 
     private void EndpointToggle_Changed(object sender, RoutedEventArgs e)
@@ -452,11 +784,7 @@ public partial class MainWindow : Window
         if (sender is not System.Windows.Controls.Button btn || btn.Tag is not EndpointViewModel vm) return;
         btn.IsEnabled = false;
         vm.CalibrationNote = "Playing chirp & listening...";
-        var res = await Task.Run(() =>
-        {
-            NativeBridge.ss_calibrate_endpoint(_engine, vm.Id, out var r);
-            return r;
-        });
+        var res = await Task.Run(() => { NativeBridge.ss_calibrate_endpoint(_engine, vm.Id, out var r); return r; });
         vm.CalibrationNote = res.message;
         btn.IsEnabled = true;
     }
@@ -466,7 +794,6 @@ public partial class MainWindow : Window
         AutoAlignAllBtn.IsEnabled = false;
         AutoAlignAllBtn.Content = "Calibrating...";
         int aligned = await Task.Run(() => NativeBridge.ss_auto_align_all(_engine));
-
         var statsArr = new SSEndpointStats[32];
         int n = NativeBridge.ss_get_output_stats(_engine, statsArr, statsArr.Length);
         _suppressEvents = true;
@@ -475,20 +802,12 @@ public partial class MainWindow : Window
             for (int i = 0; i < n; i++)
             {
                 var vm = Endpoints.FirstOrDefault(x => x.Id == statsArr[i].id);
-                if (vm != null)
-                {
-                    vm.DelayMs = statsArr[i].profile.delay_ms;
-                    if (vm.Enabled) vm.CalibrationNote = $"Aligned (+{Math.Round(vm.DelayMs)} ms)";
-                }
+                if (vm != null) { vm.DelayMs = statsArr[i].profile.delay_ms; if (vm.Enabled) vm.CalibrationNote = $"Aligned (+{Math.Round(vm.DelayMs)} ms)"; }
             }
         }
-        finally
-        {
-            _suppressEvents = false;
-        }
-        SaveCurrentSettings();
-
-        AutoAlignAllBtn.Content = $"Auto-Align All Delays ({aligned} OK)";
+        finally { _suppressEvents = false; }
+        ScheduleSettingsSave();
+        AutoAlignAllBtn.Content = $"Auto-Align Delays ({aligned} OK)";
         AutoAlignAllBtn.IsEnabled = true;
     }
 
@@ -502,14 +821,14 @@ public partial class MainWindow : Window
             {
                 NetworkHostBtn.Content = "Stop Wi-Fi Room";
                 NetworkHostBtn.Background = new SolidColorBrush(Color.FromRgb(0xDA, 0x36, 0x33));
-                SaveCurrentSettings();
+                ScheduleSettingsSave();
             }
         }
         else
         {
             NativeBridge.ss_stop_network_host(_engine);
             NetworkClients.Clear();
-            NetClientsHeader.Text = "Connected Android Listeners (0)";
+            NetClientsHeader.Text = "Connected Listeners (0)";
             NetworkHostBtn.Content = "Start Wi-Fi Room";
             NetworkHostBtn.Background = new SolidColorBrush(Color.FromRgb(0x1F, 0x6F, 0xEB));
         }

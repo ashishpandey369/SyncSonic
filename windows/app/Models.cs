@@ -1,8 +1,52 @@
 using System;
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Windows.Data;
+using System.Windows.Media.Imaging;
 
 namespace SyncSonic.Windows;
+
+public sealed class ArtworkUrlConverter : IValueConverter
+{
+    private static readonly BitmapImage FallbackLogo = new(new Uri("pack://application:,,,/Assets/logo.png"));
+
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is string url && url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.UriSource = new Uri(url, UriKind.Absolute);
+                bmp.DecodePixelWidth = 140;
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.EndInit();
+                return bmp;
+            }
+            catch
+            {
+            }
+        }
+        return FallbackLogo;
+    }
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
+        => System.Windows.Data.Binding.DoNothing;
+}
+
+public sealed class LanguageTileViewModel : INotifyPropertyChanged
+{
+    private bool _selected;
+    public string Name { get; init; } = "";
+    public bool Selected
+    {
+        get => _selected;
+        set { if (_selected != value) { _selected = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Selected))); } }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
 
 public enum EqPresetOption : byte
 {

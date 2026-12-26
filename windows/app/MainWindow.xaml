@@ -1,14 +1,17 @@
 <Window x:Class="SyncSonic.Windows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SyncSonic.Windows"
         Title="SyncSonic — One Source. Every Ear."
         Icon="Assets/syncsonic.ico"
-        Height="640" Width="980" MinHeight="480" MinWidth="680"
-        Background="#0D1117" Foreground="#E6EDF3"
+        Height="680" Width="1060" MinHeight="500" MinWidth="700"
+        Background="#090C12" Foreground="#F1F5F9"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
+        <local:ArtworkUrlConverter x:Key="ArtConv"/>
+
         <Style TargetType="Button" x:Key="BaseDarkBtn">
-            <Setter Property="Foreground" Value="#E6EDF3"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -17,42 +20,43 @@
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                CornerRadius="8" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.86"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.74"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.72"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
+
         <Style TargetType="Button" x:Key="PrimaryBtn" BasedOn="{StaticResource BaseDarkBtn}">
             <Setter Property="Background" Value="#238636"/>
             <Setter Property="BorderBrush" Value="#2EA043"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Padding" Value="12,6"/>
         </Style>
         <Style TargetType="Button" x:Key="SecondaryBtn" BasedOn="{StaticResource BaseDarkBtn}">
-            <Setter Property="Background" Value="#21262D"/>
-            <Setter Property="Foreground" Value="#E6EDF3"/>
-            <Setter Property="BorderBrush" Value="#30363D"/>
+            <Setter Property="Background" Value="#1C2333"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="BorderBrush" Value="#33FFFFFF"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Padding" Value="10,5"/>
             <Setter Property="FontWeight" Value="Normal"/>
         </Style>
         <Style TargetType="Button" x:Key="AccentBtn" BasedOn="{StaticResource BaseDarkBtn}">
             <Setter Property="Background" Value="#1F6FEB"/>
-            <Setter Property="BorderBrush" Value="#388BFD"/>
+            <Setter Property="BorderBrush" Value="#38BDF8"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
             <Setter Property="Padding" Value="12,6"/>
@@ -65,12 +69,12 @@
                         <Border x:Name="Bd" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="12" Padding="{TemplateBinding Padding}">
+                                CornerRadius="14" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Opacity" Value="0.86"/>
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -83,190 +87,526 @@
             <Setter Property="FontWeight" Value="Medium"/>
         </Style>
         <Style TargetType="ComboBoxItem">
-            <Setter Property="Foreground" Value="#E6EDF3"/>
-            <Setter Property="Background" Value="#161B22"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="Background" Value="#141923"/>
             <Setter Property="Padding" Value="8,5"/>
         </Style>
+
+        <!-- Shared Track / Radio Glass Card Template -->
+        <DataTemplate x:Key="TrackTileTemplate">
+            <Border Background="#18FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="10"
+                    Padding="10" Margin="0,0,0,8" Cursor="Hand" MouseLeftButtonUp="TrackTile_Click" Tag="{Binding}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="46"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" CornerRadius="8" ClipToBounds="True" Width="46" Height="46" Background="#141923">
+                        <Image Source="{Binding ArtworkUrl, Converter={StaticResource ArtConv}}" Stretch="UniformToFill"/>
+                    </Border>
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding Subtitle}" FontSize="11.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <TextBlock Grid.Column="3" Text="{Binding DurationDisplay}" Foreground="#38BDF8" FontSize="11"
+                               FontWeight="Bold" VerticalAlignment="Center" Margin="8,0"/>
+                    <Button Grid.Column="4" Content="Save" Style="{StaticResource SecondaryBtn}" FontSize="11" Padding="9,4"
+                            Tag="{Binding}" Click="SaveTrackBtn_Click">
+                        <Button.Visibility>
+                            <Binding Path="IsDownloadable">
+                                <Binding.Converter>
+                                    <BooleanToVisibilityConverter/>
+                                </Binding.Converter>
+                            </Binding>
+                        </Button.Visibility>
+                    </Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
     </Window.Resources>
 
-    <Grid Margin="14">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <Grid>
+        <!-- Ambient Logo-Matched Gradient Backdrop -->
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#090C12" Offset="0"/>
+                <GradientStop Color="#0F172A" Offset="0.5"/>
+                <GradientStop Color="#120E24" Offset="1"/>
+            </LinearGradientBrush>
+        </Grid.Background>
 
-        <!-- Responsive Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <!-- Main App Shell -->
+        <Grid x:Name="MainAppGrid" Margin="14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                <Image Source="Assets/logo.png" Width="44" Height="44" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
-                <StackPanel Orientation="Vertical" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="SyncSonic" FontSize="22" FontWeight="Bold" Foreground="#58A6FF"/>
-                        <Border Background="#1F2937" CornerRadius="6" Padding="7,2" Margin="10,3,0,3" VerticalAlignment="Center">
-                            <TextBlock Text="ONE SOURCE. EVERY EAR." FontSize="10" FontWeight="SemiBold" Foreground="#A5D6FF"/>
-                        </Border>
-                    </StackPanel>
-                    <TextBlock Text="Stream Windows audio to multiple Bluetooth earphones &amp; synced Android phones"
-                               FontSize="11.5" Foreground="#8B949E" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-            </StackPanel>
-
-            <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button x:Name="VersionBadgeBtn" Style="{StaticResource PillBtn}" Margin="0,2,8,2" Padding="10,4"
-                        Background="#163826" BorderBrush="#2EA043" BorderThickness="1" Click="VersionBadgeBtn_Click"
-                        ToolTip="Click to check for updates or install available update">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Ellipse x:Name="VersionDot" Width="8" Height="8" Fill="#3FB950" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="VersionBadgeTxt" Text="v1.2.2 • Latest" FontSize="11" FontWeight="SemiBold" Foreground="#3FB950"/>
-                    </StackPanel>
-                </Button>
-                <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#30363D" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,2,8,2" VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusPillTxt" Text="READY" FontSize="11" FontWeight="Bold" Foreground="#8B949E"/>
-                </Border>
-                <Button x:Name="GuideBtn" Content="Guide" Style="{StaticResource SecondaryBtn}"
-                        Margin="0,2,6,2" Click="GuideBtn_Click"/>
-                <Button x:Name="WhisperBtn" Content="Whisper Mic: OFF" Style="{StaticResource SecondaryBtn}"
-                        Margin="0,2,6,2" Click="WhisperBtn_Click"/>
-                <Button x:Name="RefreshBtn" Content="Refresh" Style="{StaticResource SecondaryBtn}"
-                        Margin="0,2,6,2" Click="RefreshBtn_Click"/>
-                <Button x:Name="StartStopBtn" Content="Start Streaming" Style="{StaticResource PrimaryBtn}"
-                        Margin="0,2,0,2" Click="StartStopBtn_Click"/>
-            </WrapPanel>
-        </Grid>
-
-        <!-- Responsive Source Control Bar -->
-        <Border Grid.Row="1" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,12">
-            <Grid>
+            <!-- Top Header + 5-Tab Liquid Glass Nav + Status/Update/Every-Ear Pills -->
+            <Grid Grid.Row="0" Margin="0,0,0,12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="1.6*" MinWidth="180"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="1*" MinWidth="80"/>
+                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" Text="Source:" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0"/>
-                <ComboBox x:Name="SourceCombo" Grid.Column="1" VerticalAlignment="Center" Height="28"
-                          DisplayMemberPath="DisplayName" SelectionChanged="SourceCombo_SelectionChanged"/>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="Assets/logo.png" Width="38" Height="38" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="SyncSonic" FontSize="20" FontWeight="Bold" Foreground="#38BDF8"/>
+                        <TextBlock Text="ONE SOURCE. EVERY EAR." FontSize="9.5" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                    </StackPanel>
+                </StackPanel>
 
-                <TextBlock Grid.Column="2" Text="Level:" VerticalAlignment="Center" Foreground="#8B949E" Margin="14,0,8,0"/>
-                <ProgressBar x:Name="CapturePeakBar" Grid.Column="3" Height="10" Minimum="0" Maximum="100"
-                             Foreground="#3FB950" Background="#0D1117" VerticalAlignment="Center"/>
+                <!-- Floating Liquid Glass 5-Tab Pill -->
+                <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        CornerRadius="22" BorderBrush="#38FFFFFF" BorderThickness="1" Padding="4">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#CC1A2234" Offset="0"/>
+                            <GradientStop Color="#D8121826" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="NavHomeBtn" Content="Home" Style="{StaticResource PillBtn}" Padding="14,6" Background="#3338BDF8" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12" Click="NavTab_Click" Tag="0"/>
+                        <Button x:Name="NavExploreBtn" Content="Explore" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="1"/>
+                        <Button x:Name="NavRadioBtn" Content="Radio (40k+)" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="2"/>
+                        <Button x:Name="NavLibraryBtn" Content="Library" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="3"/>
+                        <Button x:Name="NavSearchBtn" Content="Search" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="4"/>
+                    </StackPanel>
+                </Border>
 
-                <Button x:Name="AutoAlignAllBtn" Grid.Column="4" Content="Auto-Align Delays"
-                        Style="{StaticResource AccentBtn}" Margin="12,0,0,0" Click="AutoAlignAllBtn_Click"/>
+                <!-- Right Pills: Version, Live Status, Every Ear Settings -->
+                <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+                    <Button x:Name="VersionBadgeBtn" Style="{StaticResource PillBtn}" Margin="0,2,6,2" Padding="10,4"
+                            Background="#163826" BorderBrush="#2EA043" BorderThickness="1" Click="VersionBadgeBtn_Click"
+                            ToolTip="Click to check or install updates">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="VersionDot" Width="7" Height="7" Fill="#3FB950" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.0 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
+                        </StackPanel>
+                    </Button>
+                    <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="14" Padding="9,4" Margin="0,2,6,2">
+                        <TextBlock x:Name="StatusPillTxt" Text="READY" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                    </Border>
+                    <Button x:Name="EveryEarNavBtn" Content="Every Ear &amp; Settings" Style="{StaticResource AccentBtn}"
+                            Padding="12,5" FontSize="11.5" Margin="0,2,0,2" Click="NavTab_Click" Tag="5"/>
+                </WrapPanel>
+            </Grid>
+
+            <!-- Content Views -->
+            <Grid Grid.Row="1">
+                <!-- TAB 0: HOME (Moods + Top Picks + Trending) -->
+                <ScrollViewer x:Name="HomeView" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" x:Name="MoodChipsPanel"/>
+                            <Button x:Name="HomeLangBtn" Content="Languages" Style="{StaticResource SecondaryBtn}"
+                                    DockPanel.Dock="Right" FontSize="11" Padding="10,4" Click="OpenLanguagePicker_Click"/>
+                        </DockPanel>
+
+                        <TextBlock Text="Top Picks for You" FontSize="18" FontWeight="Bold" Margin="0,4,0,8"/>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,14">
+                            <ItemsControl x:Name="TopPicksList">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Width="168" Height="205" CornerRadius="14" Margin="0,0,12,0" BorderBrush="#33FFFFFF" BorderThickness="1"
+                                                ClipToBounds="True" Cursor="Hand" MouseLeftButtonUp="TrackTile_Click" Tag="{Binding}">
+                                            <Grid>
+                                                <Image Source="{Binding ArtworkUrl, Converter={StaticResource ArtConv}}" Stretch="UniformToFill"/>
+                                                <Border>
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Color="#11090C12" Offset="0"/>
+                                                            <GradientStop Color="#E6090C12" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Bottom" Margin="10">
+                                                    <TextBlock Text="{Binding Genre}" FontSize="10" FontWeight="Bold" Foreground="#38BDF8"/>
+                                                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Bold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Artist}" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock Text="Trending &amp; Mood Mixes" FontSize="17" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <ItemsControl x:Name="TrendingList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- TAB 1: EXPLORE -->
+                <ScrollViewer x:Name="ExploreView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="Explore Languages &amp; Genres" FontSize="18" FontWeight="Bold" Margin="0,0,0,10"/>
+                        <WrapPanel x:Name="ExploreGenresPanel" Margin="0,0,0,14"/>
+                        <TextBlock Text="Fresh Public Releases" FontSize="17" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <ItemsControl x:Name="ExploreTracksList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- TAB 2: RADIO (40,000+ Live Channels In-App) -->
+                <DockPanel x:Name="RadioView" Visibility="Collapsed">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="Live Public Radio (40,000+ Channels Inside SyncSonic)" FontSize="18" FontWeight="Bold"/>
+                        <TextBlock Text="Plays directly through SyncSonic's audio engine to all connected earphones — no browser popup."
+                                   FontSize="11.5" Foreground="#94A3B8" Margin="0,2,0,8"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="RadioSearchBox" Background="#141923" Foreground="#F1F5F9" BorderBrush="#33FFFFFF"
+                                     Padding="10,7" TextChanged="RadioSearchBox_TextChanged"/>
+                            <Button Grid.Column="1" Content="Search Radio" Style="{StaticResource AccentBtn}" Margin="8,0,0,0" Click="RadioSearchBtn_Click"/>
+                        </Grid>
+                        <WrapPanel x:Name="RadioLangChipsPanel" Margin="0,8,0,0"/>
+                    </StackPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <ItemsControl x:Name="RadioStationsList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                            <Button x:Name="LoadMoreRadioBtn" Content="Load More Radio Channels" Style="{StaticResource SecondaryBtn}"
+                                    Margin="0,6,0,10" Click="LoadMoreRadioBtn_Click"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- TAB 3: LIBRARY (Downloads + Local Music + Recents) -->
+                <ScrollViewer x:Name="LibraryView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <TextBlock Text="Downloads &amp; Local Music Library" FontSize="18" FontWeight="Bold"/>
+                            <Button Content="Refresh Folder" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Right" Click="RefreshLibraryBtn_Click"/>
+                        </DockPanel>
+                        <TextBlock x:Name="LibraryFolderHint" Text="" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                        <ItemsControl x:Name="LibraryTracksList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- TAB 4: SEARCH (Tracks + Radio) -->
+                <DockPanel x:Name="SearchView" Visibility="Collapsed">
+                    <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="GlobalSearchBox" Background="#141923" Foreground="#F1F5F9" BorderBrush="#33FFFFFF"
+                                 Padding="10,7" KeyDown="GlobalSearchBox_KeyDown"/>
+                        <Button Grid.Column="1" Content="Search Music &amp; Radio" Style="{StaticResource AccentBtn}" Margin="8,0,0,0" Click="GlobalSearchBtn_Click"/>
+                    </Grid>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <TextBlock Text="Public Tracks" FontSize="15" FontWeight="Bold" Margin="0,4,0,6"/>
+                            <ItemsControl x:Name="SearchTracksList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                            <TextBlock Text="Live Radio Channels" FontSize="15" FontWeight="Bold" Margin="0,10,0,6"/>
+                            <ItemsControl x:Name="SearchRadioList" ItemTemplate="{StaticResource TrackTileTemplate}"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- TAB 5: SETTINGS & EVERY EAR (Multi-Bluetooth + Wi-Fi Mesh + Glass Appearance) -->
+                <Grid x:Name="SettingsMultiEarView" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.85*" MinWidth="360"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="1.15*" MinWidth="250"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Local Multi-Bluetooth Earphone Nodes -->
+                    <Border Grid.Column="0" Background="#CC141923" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Audio Source:" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,8,0"/>
+                                    <ComboBox x:Name="SourceCombo" Grid.Column="1" Height="28" DisplayMemberPath="DisplayName" SelectionChanged="SourceCombo_SelectionChanged"/>
+                                    <Button x:Name="WhisperBtn" Grid.Column="2" Content="Whisper Mic: OFF" Style="{StaticResource SecondaryBtn}" Margin="8,0,0,0" Click="WhisperBtn_Click"/>
+                                    <Button x:Name="StartStopBtn" Grid.Column="3" Content="Start Streaming" Style="{StaticResource PrimaryBtn}" Margin="8,0,0,0" Click="StartStopBtn_Click"/>
+                                </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Output Level:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <ProgressBar x:Name="CapturePeakBar" Grid.Column="1" Height="8" Minimum="0" Maximum="100" Foreground="#38BDF8" Background="#090C12" VerticalAlignment="Center"/>
+                                    <Button x:Name="RefreshBtn" Grid.Column="2" Content="Refresh Devices" Style="{StaticResource SecondaryBtn}" Margin="10,0,0,0" Click="RefreshBtn_Click"/>
+                                    <Button x:Name="AutoAlignAllBtn" Grid.Column="3" Content="Auto-Align Delays" Style="{StaticResource AccentBtn}" Margin="8,0,0,0" Click="AutoAlignAllBtn_Click"/>
+                                </Grid>
+                            </StackPanel>
+
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <ItemsControl x:Name="EndpointsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#14FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.RowDefinitions>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                        <RowDefinition Height="Auto"/>
+                                                    </Grid.RowDefinitions>
+                                                    <Grid Grid.Row="0" Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}" Checked="EndpointToggle_Changed" Unchecked="EndpointToggle_Changed" Tag="{Binding}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                        <Border Grid.Column="2" Background="#1F2937" CornerRadius="4" Padding="6,2" Margin="6,0,6,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding BadgeText}" FontSize="9.5" Foreground="#38BDF8" FontWeight="Bold"/>
+                                                        </Border>
+                                                        <TextBlock Grid.Column="3" Text="{Binding StatusLabel}" Foreground="#3FB950" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <Button Grid.Column="4" Content="Calibrate" Style="{StaticResource SecondaryBtn}" Tag="{Binding}" Click="CalibrateEndpoint_Click" FontSize="11" Padding="8,3"/>
+                                                    </Grid>
+                                                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="1*" MinWidth="55"/>
+                                                            <ColumnDefinition Width="42"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="1*" MinWidth="55"/>
+                                                            <ColumnDefinition Width="48"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="115"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="Vol:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="11.5"/>
+                                                        <Slider Grid.Column="1" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}" TickFrequency="0.05" Tag="{Binding}" ValueChanged="ProfileControl_Changed" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="2" Text="{Binding VolumeLabel}" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11"/>
+                                                        <TextBlock Grid.Column="3" Text="Delay:" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="11.5"/>
+                                                        <Slider Grid.Column="4" Minimum="0" Maximum="500" Value="{Binding DelayMs, Mode=TwoWay}" TickFrequency="1" Tag="{Binding}" ValueChanged="ProfileControl_Changed" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="5" Text="{Binding DelayLabel}" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11"/>
+                                                        <CheckBox Grid.Column="6" Content="1-Ear Mono" Foreground="#F1F5F9" FontSize="11"
+                                                                  ToolTip="Mixes Left + Right equally into both channels for 1-earbud listening."
+                                                                  IsChecked="{Binding MonoDownmix, Mode=TwoWay}" Tag="{Binding}"
+                                                                  Checked="ProfileControl_Changed" Unchecked="ProfileControl_Changed" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                        <ComboBox Grid.Column="7" SelectedIndex="{Binding EqPresetIndex, Mode=TwoWay}" Tag="{Binding}" SelectionChanged="EqCombo_SelectionChanged" Height="25" FontSize="11">
+                                                            <ComboBoxItem Content="EQ: Normal"/>
+                                                            <ComboBoxItem Content="EQ: Bass Boost"/>
+                                                            <ComboBoxItem Content="EQ: Vocal Clarity"/>
+                                                            <ComboBoxItem Content="EQ: Treble Boost"/>
+                                                            <ComboBoxItem Content="EQ: Cinema"/>
+                                                        </ComboBox>
+                                                    </Grid>
+                                                    <Grid Grid.Row="2">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <ProgressBar Grid.Column="0" Height="6" Minimum="0" Maximum="100" Value="{Binding PeakPercent, Mode=OneWay}" Foreground="#38BDF8" Background="#090C12"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding CalibrationNote}" Foreground="#94A3B8" FontSize="11" Margin="8,0,0,0"/>
+                                                    </Grid>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Right: Wi-Fi Mesh + Languages + Glass Appearance Settings -->
+                    <Border Grid.Column="2" Background="#CC141923" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="12" Padding="12">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel>
+                                <TextBlock Text="Android &amp; Wi-Fi Sync Room" FontSize="14.5" FontWeight="Bold" Margin="0,0,0,6"/>
+                                <TextBox x:Name="RoomNameBox" Text="SyncSonic Studio" Background="#090C12" Foreground="#F1F5F9" BorderBrush="#33FFFFFF" Padding="8,5" Margin="0,0,0,6"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="PinBox" Grid.Column="0" Background="#090C12" Foreground="#F1F5F9" BorderBrush="#33FFFFFF" Padding="8,5" ToolTip="Optional PIN"/>
+                                    <ComboBox x:Name="CodecCombo" Grid.Column="2" SelectedIndex="1" Height="28">
+                                        <ComboBoxItem Content="PCM16 (Lossless)"/>
+                                        <ComboBoxItem Content="IMA-ADPCM (Low BW)"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Button x:Name="NetworkHostBtn" Content="Start Wi-Fi Room" Style="{StaticResource AccentBtn}" Margin="0,0,0,8" Click="NetworkHostBtn_Click"/>
+                                <Border Background="#090C12" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,8">
+                                    <DockPanel>
+                                        <Button x:Name="CopyIpBtn" Content="Copy IP" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Right" Padding="8,2" FontSize="10.5" Click="CopyIpBtn_Click"/>
+                                        <TextBlock x:Name="LocalIpTxt" Text="127.0.0.1" Foreground="#38BDF8" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </Border>
+                                <TextBlock x:Name="NetClientsHeader" Text="Connected Listeners (0)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <ListBox x:Name="NetworkClientsList" Background="#090C12" BorderBrush="#28FFFFFF" Foreground="#F1F5F9" MinHeight="60" MaxHeight="100" Margin="0,0,0,12">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding EndpointDisplay}" FontSize="11"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+
+                                <TextBlock Text="Music Languages &amp; Glass Theme" FontSize="14.5" FontWeight="Bold" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="ActiveLanguagesTxt" Text="English, Hindi" Foreground="#38BDF8" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <Button Content="Modify Music Languages" Style="{StaticResource SecondaryBtn}" Margin="0,0,0,10" Click="OpenLanguagePicker_Click"/>
+
+                                <CheckBox x:Name="GlassCheck" Content="Liquid Glass Panels" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,5" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                <CheckBox x:Name="PerfGlassCheck" Content="Better Performance for Glass" Foreground="#F1F5F9" Margin="0,0,0,5" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                <CheckBox x:Name="ReduceBlurCheck" Content="Reduce Dynamic Blur" Foreground="#F1F5F9" Margin="0,0,0,5" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                <CheckBox x:Name="ReduceAnimCheck" Content="Reduce Animation" Foreground="#F1F5F9" Margin="0,0,0,5" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                <CheckBox x:Name="BlurLyricsCheck" Content="Blur Unfocused Lyrics" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,8" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                <Button Content="Connectivity Guide" Style="{StaticResource SecondaryBtn}" Click="GuideBtn_Click"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <!-- Floating Liquid Glass Mini-Player Bar -->
+            <Border x:Name="MiniPlayerBar" Grid.Row="2" Margin="0,10,0,0" CornerRadius="18" BorderBrush="#3CFFFFFF" BorderThickness="1" Padding="12,8">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#CC1B2436" Offset="0"/>
+                        <GradientStop Color="#D9121826" Offset="1"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="42"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="220"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" CornerRadius="8" ClipToBounds="True" Width="42" Height="42">
+                        <Image x:Name="MiniArtImg" Source="Assets/logo.png" Stretch="UniformToFill"/>
+                    </Border>
+
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock x:Name="MiniTitleTxt" Text="Select a song or live radio channel" FontSize="13" FontWeight="Bold" Foreground="#FFFFFF" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="MiniArtistTxt" Text="SyncSonic In-App Music Player" FontSize="11" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+
+                    <Grid Grid.Column="3" Margin="14,0" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="40"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="40"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="MiniPosTxt" Grid.Column="0" Text="0:00" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,6,0"/>
+                        <Slider x:Name="MiniSeekSlider" Grid.Column="1" Minimum="0" Maximum="100" VerticalAlignment="Center" PreviewMouseLeftButtonUp="MiniSeekSlider_Released"/>
+                        <TextBlock x:Name="MiniDurTxt" Grid.Column="2" Text="0:00" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                    </Grid>
+
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="MiniPlayPauseBtn" Content="Play" Style="{StaticResource AccentBtn}" Padding="14,5" Margin="0,0,6,0" Click="MiniPlayPauseBtn_Click"/>
+                        <Button x:Name="MiniNextBtn" Content="Next" Style="{StaticResource SecondaryBtn}" Padding="10,5" Margin="0,0,6,0" Click="MiniNextBtn_Click"/>
+                        <Button x:Name="MiniLyricsBtn" Content="Lyrics" Style="{StaticResource SecondaryBtn}" Padding="10,5" Click="MiniLyricsBtn_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Synced Lyrics Liquid Glass Overlay -->
+        <Border x:Name="LyricsOverlay" Visibility="Collapsed" Background="#EA090C12" Padding="24">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock x:Name="LyricsTitleTxt" Text="Lyrics" FontSize="22" FontWeight="Bold" Foreground="#38BDF8"/>
+                        <TextBlock x:Name="LyricsSubtitleTxt" Text="Synced via LRCLIB" FontSize="12" Foreground="#94A3B8"/>
+                    </StackPanel>
+                    <Button Content="Close Lyrics" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Right" HorizontalAlignment="Right" Click="CloseLyricsBtn_Click"/>
+                </DockPanel>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="LyricsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Text}" FontSize="19" FontWeight="SemiBold" Foreground="#F1F5F9" Margin="0,8" TextWrapping="Wrap"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
             </Grid>
         </Border>
 
-        <!-- Main Split: Responsive Columns -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.9*" MinWidth="380"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="1.1*" MinWidth="240"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- Local Outputs -->
-            <Border Grid.Column="0" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="10" Padding="12">
+        <!-- First-Run / Editable Multi-Language Picker (Rectangular Glass Tiles matching Logo) -->
+        <Border x:Name="LanguagePickerOverlay" Visibility="Collapsed" Background="#F2090C12" Padding="28">
+            <Border Background="#CC121826" BorderBrush="#38FFFFFF" BorderThickness="1" CornerRadius="18" Padding="24" MaxWidth="760" MaxHeight="560">
                 <DockPanel>
-                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <TextBlock Text="Local Earphones &amp; Audio Outputs" FontSize="15" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="OutputCountTxt" Text="0 endpoints" Foreground="#8B949E"
-                                   HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,16">
+                        <Image Source="Assets/logo.png" Width="46" Height="46" Margin="0,0,14,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <StackPanel>
+                            <TextBlock Text="Choose Your Music Languages" FontSize="21" FontWeight="Bold" Foreground="#FFFFFF"/>
+                            <TextBlock Text="Select one or more languages to personalize Trending, Moods &amp; Live Radio" FontSize="12.5" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                        <Button x:Name="LangCancelBtn" Content="Cancel" Style="{StaticResource SecondaryBtn}" Padding="16,8" Margin="0,0,10,0" Click="LangCancelBtn_Click"/>
+                        <Button x:Name="LangConfirmBtn" Content="Continue" Style="{StaticResource AccentBtn}" Padding="22,8" Click="LangConfirmBtn_Click"/>
+                    </StackPanel>
 
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <ItemsControl x:Name="EndpointsList">
+                        <ItemsControl x:Name="LanguageTilesList">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="3"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-
-                                            <!-- Row 0 -->
-                                            <Grid Grid.Row="0" Margin="0,0,0,6">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                                          Checked="EndpointToggle_Changed" Unchecked="EndpointToggle_Changed"
-                                                          Tag="{Binding}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold"
-                                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                <Border Grid.Column="2" Background="#1F2937" CornerRadius="4" Padding="6,2" Margin="6,0,6,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding BadgeText}" FontSize="9.5" Foreground="#79C0FF" FontWeight="Bold"/>
-                                                </Border>
-                                                <TextBlock Grid.Column="3" Text="{Binding StatusLabel}" Foreground="#3FB950" FontSize="11.5"
-                                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                <Button Grid.Column="4" Content="Calibrate" Style="{StaticResource SecondaryBtn}"
-                                                        Tag="{Binding}" Click="CalibrateEndpoint_Click" FontSize="11" Padding="8,3"/>
-                                            </Grid>
-
-                                            <!-- Row 1: Responsive Star Columns for Sliders -->
-                                            <Grid Grid.Row="1" Margin="0,0,0,6">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="1*" MinWidth="60"/>
-                                                    <ColumnDefinition Width="42"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="1*" MinWidth="60"/>
-                                                    <ColumnDefinition Width="48"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="115"/>
-                                                </Grid.ColumnDefinitions>
-
-                                                <TextBlock Grid.Column="0" Text="Vol:" Foreground="#8B949E" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12"/>
-                                                <Slider Grid.Column="1" Minimum="0" Maximum="2" Value="{Binding Volume, Mode=TwoWay}"
-                                                        TickFrequency="0.05" Tag="{Binding}" ValueChanged="ProfileControl_Changed" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="2" Text="{Binding VolumeLabel}" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11.5"/>
-
-                                                <TextBlock Grid.Column="3" Text="Delay:" Foreground="#8B949E" VerticalAlignment="Center" Margin="0,0,4,0" FontSize="12"/>
-                                                <Slider Grid.Column="4" Minimum="0" Maximum="500" Value="{Binding DelayMs, Mode=TwoWay}"
-                                                        TickFrequency="1" Tag="{Binding}" ValueChanged="ProfileControl_Changed" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="5" Text="{Binding DelayLabel}" VerticalAlignment="Center" Margin="4,0,6,0" FontSize="11.5"/>
-
-                                                <CheckBox Grid.Column="6" Content="1-Ear Mono" Foreground="#E6EDF3" FontSize="11.5"
-                                                          ToolTip="Mixes Left + Right equally into both channels so someone wearing 1 earbud hears the full audio."
-                                                          IsChecked="{Binding MonoDownmix, Mode=TwoWay}" Tag="{Binding}"
-                                                          Checked="ProfileControl_Changed" Unchecked="ProfileControl_Changed"
-                                                          VerticalAlignment="Center" Margin="0,0,8,0"/>
-
-                                                <ComboBox Grid.Column="7" SelectedIndex="{Binding EqPresetIndex, Mode=TwoWay}"
-                                                          Tag="{Binding}" SelectionChanged="EqCombo_SelectionChanged" Height="25" FontSize="11.5">
-                                                    <ComboBoxItem Content="EQ: Normal"/>
-                                                    <ComboBoxItem Content="EQ: Bass Boost"/>
-                                                    <ComboBoxItem Content="EQ: Vocal Clarity"/>
-                                                    <ComboBoxItem Content="EQ: Treble Boost"/>
-                                                    <ComboBoxItem Content="EQ: Cinema"/>
-                                                </ComboBox>
-                                            </Grid>
-
-                                            <!-- Row 2 -->
-                                            <Grid Grid.Row="2">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <ProgressBar Grid.Column="0" Height="6" Minimum="0" Maximum="100" Value="{Binding PeakPercent, Mode=OneWay}"
-                                                             Foreground="#58A6FF" Background="#161B22" VerticalAlignment="Center"/>
-                                                <TextBlock Grid.Column="1" Text="{Binding CalibrationNote}" Foreground="#8B949E"
-                                                           FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                            </Grid>
-                                        </Grid>
+                                    <Border Margin="5" Height="54" CornerRadius="10" Padding="12,0" Cursor="Hand"
+                                            MouseLeftButtonUp="LanguageTile_Click" Tag="{Binding}">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#1EFFFFFF"/>
+                                                <Setter Property="BorderBrush" Value="#33FFFFFF"/>
+                                                <Setter Property="BorderThickness" Value="1"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                        <Setter Property="Background" Value="#3338BDF8"/>
+                                                        <Setter Property="BorderBrush" Value="#38BDF8"/>
+                                                        <Setter Property="BorderThickness" Value="1.8"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <DockPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="13"/>
+                                            <TextBlock Text="✓" DockPanel.Dock="Right" Foreground="#38BDF8" FontWeight="Bold" FontSize="14">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DockPanel>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
@@ -274,71 +614,6 @@
                     </ScrollViewer>
                 </DockPanel>
             </Border>
-
-            <!-- Android & LAN Sync Room -->
-            <Border Grid.Column="2" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="10" Padding="12">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="Android &amp; Wi-Fi Sync Room" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Text="Extend audio beyond PC Bluetooth limits to any Android phone &amp; its earphones."
-                                   TextWrapping="Wrap" FontSize="11.5" Foreground="#8B949E" Margin="0,0,0,10"/>
-
-                        <TextBlock Text="Room Name" FontSize="11.5" Foreground="#8B949E" Margin="0,0,0,4"/>
-                        <TextBox x:Name="RoomNameBox" Text="SyncSonic Studio" Background="#0D1117" Foreground="#E6EDF3"
-                                 BorderBrush="#30363D" Padding="8,5" Margin="0,0,0,8"/>
-
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="8"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="PIN (Optional)" FontSize="11.5" Foreground="#8B949E" Margin="0,0,0,4"/>
-                                <TextBox x:Name="PinBox" Text="" Background="#0D1117" Foreground="#E6EDF3"
-                                         BorderBrush="#30363D" Padding="8,5"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="Network Codec" FontSize="11.5" Foreground="#8B949E" Margin="0,0,0,4"/>
-                                <ComboBox x:Name="CodecCombo" SelectedIndex="1" Height="28">
-                                    <ComboBoxItem Content="PCM16 (Lossless)"/>
-                                    <ComboBoxItem Content="IMA-ADPCM (Low BW)"/>
-                                </ComboBox>
-                            </StackPanel>
-                        </Grid>
-
-                        <Button x:Name="NetworkHostBtn" Content="Start Wi-Fi Room" Style="{StaticResource AccentBtn}"
-                                Margin="0,0,0,10" Click="NetworkHostBtn_Click"/>
-
-                        <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel>
-                                    <TextBlock Text="Host Address (LAN / Hotspot):" FontSize="11" Foreground="#8B949E" VerticalAlignment="Center"/>
-                                    <Button x:Name="CopyIpBtn" Content="Copy IP" Style="{StaticResource SecondaryBtn}"
-                                            DockPanel.Dock="Right" Padding="8,2" FontSize="11" Click="CopyIpBtn_Click"/>
-                                </DockPanel>
-                                <TextBlock x:Name="LocalIpTxt" Text="Detecting..." FontSize="13" FontWeight="SemiBold"
-                                           Foreground="#79C0FF" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                <TextBlock Text="UDP Ports: 47200 (Discovery) / 47201 (Audio)" FontSize="10.5" Foreground="#8B949E" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <TextBlock x:Name="NetClientsHeader" Text="Connected Android Listeners (0)" FontSize="13"
-                                   FontWeight="SemiBold" Margin="0,0,0,6"/>
-
-                        <ListBox x:Name="NetworkClientsList" Background="#0D1117" BorderBrush="#30363D" Foreground="#E6EDF3" MinHeight="80">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Margin="4">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="#E6EDF3"/>
-                                        <TextBlock Text="{Binding EndpointDisplay}" FontSize="11" Foreground="#8B949E"/>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-        </Grid>
+        </Border>
     </Grid>
 </Window>

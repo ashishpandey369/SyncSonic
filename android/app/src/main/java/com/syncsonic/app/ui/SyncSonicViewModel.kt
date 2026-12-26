@@ -12,16 +12,8 @@ import android.media.MediaRecorder
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.syncsonic.app.audio.AppUpdateInfo
-import com.syncsonic.app.audio.DeviceInfoHelper
-import com.syncsonic.app.audio.HostCaptureService
-import com.syncsonic.app.audio.HostState
-import com.syncsonic.app.audio.NativeEngine
-import com.syncsonic.app.audio.OutputRouteSummary
-import com.syncsonic.app.audio.ReceiverService
-import com.syncsonic.app.audio.ReceiverState
-import com.syncsonic.app.audio.SyncProtocol
-import com.syncsonic.app.audio.UpdateChecker
+import com.syncsonic.app.audio.*
+import com.syncsonic.app.music.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,8 +37,48 @@ data class CalibrationUiState(
 
 class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
 
+    private val prefs = app.getSharedPreferences("syncsonic_prefs", Context.MODE_PRIVATE)
+    val musicPlayer = SyncSonicMusicPlayer(app)
+
     val receiverState: StateFlow<ReceiverState> = ReceiverService.state
     val hostState: StateFlow<HostState> = HostCaptureService.state
+    val playerState: StateFlow<PlayerUiState> = musicPlayer.state
+
+    private val _appearance = MutableStateFlow(loadAppearance())
+    val appearance: StateFlow<AppearanceSettings> = _appearance.asStateFlow()
+
+    private val _selectedMood = MutableStateFlow("All")
+    val selectedMood: StateFlow<String> = _selectedMood.asStateFlow()
+
+    private val _trendingTracks = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val trendingTracks: StateFlow<List<MusicTrackItem>> = _trendingTracks.asStateFlow()
+
+    private val _radioStations = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val radioStations: StateFlow<List<MusicTrackItem>> = _radioStations.asStateFlow()
+
+    private val _radioLoading = MutableStateFlow(false)
+    val radioLoading: StateFlow<Boolean> = _radioLoading.asStateFlow()
+
+    private val _libraryTracks = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val libraryTracks: StateFlow<List<MusicTrackItem>> = _libraryTracks.asStateFlow()
+
+    private val _recentTracks = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val recentTracks: StateFlow<List<MusicTrackItem>> = _recentTracks.asStateFlow()
+
+    private val _searchTrackResults = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val searchTrackResults: StateFlow<List<MusicTrackItem>> = _searchTrackResults.asStateFlow()
+
+    private val _searchRadioResults = MutableStateFlow<List<MusicTrackItem>>(emptyList())
+    val searchRadioResults: StateFlow<List<MusicTrackItem>> = _searchRadioResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val downloadProgress: StateFlow<Map<String, Int>> = _downloadProgress.asStateFlow()
 
     private val _profile = MutableStateFlow(EarProfileUi())
     val profile: StateFlow<EarProfileUi> = _profile.asStateFlow()
@@ -63,12 +95,166 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    private var currentQueue: List<MusicTrackItem> = emptyList()
+    private var radioOffset = 0
+    private var radioQuery = ""
+    private var radioLangFilter = ""
+
     init {
         val intent = Intent(app, ReceiverService::class.java).apply {
             action = ReceiverService.ACTION_START_DISCOVERY
         }
         app.startService(intent)
         checkForUpdate(autoPopup = true)
+        loadHomeFeed()
+        loadRadioStations(reset = true)
+        refreshLibrary()
+    }
+
+    override fun onCleared() {
+        musicPlayer.release()
+        super.onCleared()
+    }
+
+    private fun loadAppearance(): AppearanceSettings {
+        val langsRaw = prefs.getString("preferred_languages", "English,Hindi") ?: "English,Hindi"
+        val langs = langsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("English") }
+        val themeStr = prefs.getString("theme_mode", ThemeMode.DARK.name) ?: ThemeMode.DARK.name
+        return AppearanceSettings(
+            themeMode = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.DARK),
+            liquidGlass = prefs.getBoolean("liquid_glass", true),
+            betterGlassPerf = prefs.getBoolean("better_glass_perf", false),
+            reduceDynamicBlur = prefs.getBoolean("reduce_dynamic_blur", false),
+            reduceAnimation = prefs.getBoolean("reduce_animation", false),
+            blurUnfocusedLyrics = prefs.getBoolean("blur_unfocused_lyrics", true),
+            fullScreenCoverArt = prefs.getBoolean("full_screen_cover_art", true),
+            hasSelectedLanguages = prefs.getBoolean("has_selected_languages", false),
+            preferredLanguages = langs
+        )
+    }
+
+    fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
+        val next = transform(_appearance.value)
+        _appearance.value = next
+        prefs.edit()
+            .putString("theme_mode", next.themeMode.name)
+            .putBoolean("liquid_glass", next.liquidGlass)
+            .putBoolean("better_glass_perf", next.betterGlassPerf)
+            .putBoolean("reduce_dynamic_blur", next.reduceDynamicBlur)
+            .putBoolean("reduce_animation", next.reduceAnimation)
+            .putBoolean("blur_unfocused_lyrics", next.blurUnfocusedLyrics)
+            .putBoolean("full_screen_cover_art", next.fullScreenCoverArt)
+            .putBoolean("has_selected_languages", next.hasSelectedLanguages)
+            .putString("preferred_languages", next.preferredLanguages.joinToString(","))
+            .apply()
+    }
+
+    fun setLanguages(languages: List<String>) {
+        updateAppearance { it.copy(hasSelectedLanguages = true, preferredLanguages = languages) }
+        loadHomeFeed()
+        loadRadioStations(reset = true)
+    }
+
+    fun selectMood(mood: String) {
+        _selectedMood.value = mood
+        loadHomeFeed()
+    }
+
+    fun loadHomeFeed() {
+        val langs = _appearance.value.preferredLanguages
+        val mood = _selectedMood.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val tracks = MusicCatalogRepository.fetchTrending(langs, mood)
+            _trendingTracks.value = tracks
+        }
+    }
+
+    fun loadRadioStations(query: String = radioQuery, languageFilter: String = radioLangFilter, reset: Boolean = false) {
+        if (_radioLoading.value) return
+        if (reset) {
+            radioOffset = 0
+            radioQuery = query
+            radioLangFilter = languageFilter
+        }
+        _radioLoading.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val batch = MusicCatalogRepository.fetchRadioStations(
+                query = radioQuery,
+                languageFilter = radioLangFilter,
+                offset = radioOffset,
+                limit = 80
+            )
+            _radioStations.value = if (reset) batch else (_radioStations.value + batch).distinctBy { it.id }
+            radioOffset += batch.size
+            _radioLoading.value = false
+        }
+    }
+
+    fun performSearch(query: String) {
+        val q = query.trim()
+        if (q.isBlank()) {
+            _searchTrackResults.value = emptyList()
+            _searchRadioResults.value = emptyList()
+            return
+        }
+        _isSearching.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val tracks = MusicCatalogRepository.searchAudius(q, 30)
+            val radios = MusicCatalogRepository.fetchRadioStations(query = q, offset = 0, limit = 40)
+            _searchTrackResults.value = tracks
+            _searchRadioResults.value = radios
+            _isSearching.value = false
+        }
+    }
+
+    fun refreshLibrary() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _libraryTracks.value = MusicCatalogRepository.scanLocalLibrary(getApplication())
+        }
+    }
+
+    fun playTrack(item: MusicTrackItem, queue: List<MusicTrackItem> = emptyList()) {
+        if (queue.isNotEmpty()) currentQueue = queue
+        musicPlayer.play(item)
+        _recentTracks.value = (listOf(item) + _recentTracks.value.filterNot { it.id == item.id }).take(25)
+        _lyrics.value = emptyList()
+        if (!item.isRadio) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _lyrics.value = MusicCatalogRepository.fetchSyncedLyrics(item.title, item.artist)
+            }
+        }
+    }
+
+    fun playNext() {
+        val cur = playerState.value.currentTrack ?: return
+        val q = currentQueue.ifEmpty { _trendingTracks.value }
+        if (q.isEmpty()) return
+        val idx = q.indexOfFirst { it.id == cur.id }
+        val next = q[(idx + 1) % q.size]
+        playTrack(next, q)
+    }
+
+    fun playPrevious() {
+        val cur = playerState.value.currentTrack ?: return
+        val q = currentQueue.ifEmpty { _trendingTracks.value }
+        if (q.isEmpty()) return
+        val idx = q.indexOfFirst { it.id == cur.id }
+        val prev = q[if (idx <= 0) q.lastIndex else idx - 1]
+        playTrack(prev, q)
+    }
+
+    fun downloadTrack(item: MusicTrackItem) {
+        if (item.isRadio || _downloadProgress.value.containsKey(item.id)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _downloadProgress.value = _downloadProgress.value + (item.id to 1)
+            runCatching {
+                MusicCatalogRepository.downloadTrack(getApplication(), item) { pct ->
+                    _downloadProgress.value = _downloadProgress.value + (item.id to pct)
+                }
+            }
+            _downloadProgress.value = _downloadProgress.value - item.id
+            refreshLibrary()
+        }
     }
 
     fun checkForUpdate(autoPopup: Boolean = false) {
@@ -79,7 +265,6 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                 if (!autoPopup) {
                     _showUpdateDialog.value = true
                 } else {
-                    val prefs = getApplication<Application>().getSharedPreferences("syncsonic_prefs", Context.MODE_PRIVATE)
                     val lastMs = prefs.getLong("last_update_prompt_ms", 0L)
                     val nowMs = System.currentTimeMillis()
                     val oneWeekMs = 7L * 24L * 60L * 60L * 1000L
@@ -93,11 +278,8 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openUpdatePrompt() {
-        if (_updateInfo.value != null) {
-            _showUpdateDialog.value = true
-        } else {
-            checkForUpdate(autoPopup = false)
-        }
+        if (_updateInfo.value != null) _showUpdateDialog.value = true
+        else checkForUpdate(autoPopup = false)
     }
 
     fun dismissUpdatePrompt() {
@@ -117,11 +299,8 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             putExtra(ReceiverService.EXTRA_CLIENT_NAME, "${Build.MANUFACTURER} ${Build.MODEL}")
             putExtra(ReceiverService.EXTRA_AUDIO_PORT, audioPort)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startForegroundService(intent)
-        } else {
-            ctx.startService(intent)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+        else ctx.startService(intent)
         pushProfile()
     }
 
@@ -142,6 +321,17 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         ReceiverService.updateListenerProfile(p.volume, p.delayMs, p.muted, p.monoDownmix, p.eqPreset)
     }
 
+    fun startInAppMusicHost(roomName: String, pin: String) {
+        val ctx = getApplication<Application>()
+        val intent = Intent(ctx, HostCaptureService::class.java).apply {
+            action = HostCaptureService.ACTION_START_IN_APP_HOST
+            putExtra(HostCaptureService.EXTRA_ROOM_NAME, roomName)
+            putExtra(HostCaptureService.EXTRA_PIN, pin)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+        else ctx.startService(intent)
+    }
+
     fun startToneHost(roomName: String, pin: String) {
         val ctx = getApplication<Application>()
         val intent = Intent(ctx, HostCaptureService::class.java).apply {
@@ -149,11 +339,8 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             putExtra(HostCaptureService.EXTRA_ROOM_NAME, roomName)
             putExtra(HostCaptureService.EXTRA_PIN, pin)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startForegroundService(intent)
-        } else {
-            ctx.startService(intent)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+        else ctx.startService(intent)
     }
 
     fun startSystemCaptureHost(roomName: String, pin: String, resultCode: Int, data: Intent) {
@@ -165,11 +352,8 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             putExtra(HostCaptureService.EXTRA_RESULT_CODE, resultCode)
             putExtra(HostCaptureService.EXTRA_RESULT_DATA, data)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startForegroundService(intent)
-        } else {
-            ctx.startService(intent)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+        else ctx.startService(intent)
     }
 
     fun stopHost() {
@@ -183,43 +367,22 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     fun runAcousticCalibration() {
         if (_calibration.value.running) return
         _calibration.value = CalibrationUiState(running = true, message = "Playing chirp & recording...")
-
         viewModelScope.launch(Dispatchers.IO) {
             val sr = 48000
             val minRec = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sr,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minRec, sr * 2)
-            )
+            val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minRec, sr * 2))
             val chirp = NativeEngine.nativeGenerateChirpPcm16()
             val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sr)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build()
-                )
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(chirp.size * 2)
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-
             try {
                 track.write(chirp, 0, chirp.size)
-                val totalSamples = sr // 1.0 sec
-                val recorded = ShortArray(totalSamples)
+                val recorded = ShortArray(sr)
                 recorder.startRecording()
-
-                val preRoll = 4800 // 100ms
+                val preRoll = 4800
                 var offset = 0
                 while (offset < preRoll) {
                     val r = recorder.read(recorded, offset, preRoll - offset)
@@ -228,32 +391,22 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val playbackStart = offset
                 track.play()
-
-                while (offset < totalSamples) {
-                    val r = recorder.read(recorded, offset, totalSamples - offset)
+                while (offset < sr) {
+                    val r = recorder.read(recorded, offset, sr - offset)
                     if (r <= 0) break
                     offset += r
                 }
-
                 val res = NativeEngine.nativeDetectLatency(recorded, playbackStart)
                 val ok = res[0] > 0.5f
-                val ms = res[1]
-                val conf = res[2]
                 _calibration.value = CalibrationUiState(
                     running = false,
-                    lastLatencyMs = if (ok) ms else null,
-                    confidence = conf,
-                    message = if (ok) {
-                        "Measured Bluetooth/Audio latency: %.1f ms (confidence %.0f%%)".format(ms, conf * 100f)
-                    } else {
-                        "Chirp not clearly detected (%.0f%%). Hold earbud closer to mic.".format(conf * 100f)
-                    }
+                    lastLatencyMs = if (ok) res[1] else null,
+                    confidence = res[2],
+                    message = if (ok) "Measured latency: %.1f ms (%.0f%%)".format(res[1], res[2] * 100f)
+                    else "Chirp not detected (%.0f%%). Hold earbuds closer to mic.".format(res[2] * 100f)
                 )
             } catch (e: Exception) {
-                _calibration.value = CalibrationUiState(
-                    running = false,
-                    message = "Calibration failed: ${e.message}"
-                )
+                _calibration.value = CalibrationUiState(running = false, message = "Calibration failed: ${e.message}")
             } finally {
                 runCatching { recorder.stop(); recorder.release() }
                 runCatching { track.stop(); track.release() }

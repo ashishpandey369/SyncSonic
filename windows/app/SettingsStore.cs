@@ -24,6 +24,14 @@ public sealed class AppSettings
     public int SourceMode { get; set; } = 0;
     public bool MinimizeToTray { get; set; } = true;
     public DateTime? LastUpdatePromptUtc { get; set; }
+    public bool HasSelectedLanguages { get; set; }
+    public List<string> PreferredLanguages { get; set; } = new() { "English", "Hindi" };
+    public string ThemeMode { get; set; } = "Dark";
+    public bool LiquidGlass { get; set; } = true;
+    public bool BetterGlassPerf { get; set; }
+    public bool ReduceDynamicBlur { get; set; }
+    public bool ReduceAnimation { get; set; }
+    public bool BlurUnfocusedLyrics { get; set; } = true;
     public Dictionary<string, SavedEndpointSetting> Endpoints { get; set; } = new();
 }
 
