@@ -3,8 +3,14 @@
 Cross-platform multi-Bluetooth & synchronized Wi-Fi audio streaming for **Windows** and **Android**, powered by a shared **C++20 real-time audio & clock-sync core**.
 
 ## Direct Downloads
-- **Windows Setup Installer (`SyncSonic-Setup.exe`) & Android APK (`app-debug.apk`):** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
+- **Windows Setup Installer (`SyncSonic-Setup.exe`) & Android APK (`SyncSonic-Android.apk`):** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
 - **Windows Portable App (`.exe` in repo — requires .NET 9 Desktop Runtime):** [`downloads/SyncSonic.exe`](downloads/SyncSonic.exe)
+
+### Code Signing Attribution
+Free code signing provided by [SignPath.io](https://signpath.io/), using a certificate by [SignPath Foundation](https://signpath.org/).
+
+### Privacy & Security
+SyncSonic streams audio strictly over local hardware and local Wi-Fi/Hotspot networks and collects no user telemetry. See [PRIVACY.md](PRIVACY.md) and [LICENSE](LICENSE).
 
 ### Windows SmartScreen & Public Code Signing
 Until binaries are Authenticode-signed with a publicly trusted Code Signing Certificate, Windows Defender SmartScreen shows *"Windows protected your PC"* on first launch for newly released `.exe` files.
