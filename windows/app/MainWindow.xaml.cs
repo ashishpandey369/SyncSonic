@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WinForms = System.Windows.Forms;
@@ -18,6 +22,9 @@ namespace SyncSonic.Windows;
 
 public partial class MainWindow : Window
 {
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
     private readonly IntPtr _engine;
     private readonly DispatcherTimer _uiTimer;
     private readonly DispatcherTimer _saveTimer;
@@ -79,6 +86,7 @@ public partial class MainWindow : Window
         ReduceBlurCheck.IsChecked = _settings.ReduceDynamicBlur;
         ReduceAnimCheck.IsChecked = _settings.ReduceAnimation;
         BlurLyricsCheck.IsChecked = _settings.BlurUnfocusedLyrics;
+        MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
         _suppressEvents = false;
 
         BuildMoodAndGenreChips();
@@ -106,6 +114,8 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
+            EnableDarkWindowFrame();
+            ApplyAppearanceEffects();
             await LoadHomeFeedAsync();
             await LoadRadioAsync(reset: true);
             await CheckForUpdatesOnStartupAsync();
@@ -122,8 +132,11 @@ public partial class MainWindow : Window
             }
             SaveCurrentSettings();
             _uiTimer.Stop();
+            _saveTimer.Stop();
             _trayIcon?.Dispose();
             NativeBridge.ss_destroy(_engine);
+            App.ReleaseAppMutex();
+            Environment.Exit(0);
         };
     }
 
@@ -289,6 +302,35 @@ public partial class MainWindow : Window
         LibraryView.Visibility = tab == 3 ? Visibility.Visible : Visibility.Collapsed;
         SearchView.Visibility = tab == 4 ? Visibility.Visible : Visibility.Collapsed;
         SettingsMultiEarView.Visibility = tab == 5 ? Visibility.Visible : Visibility.Collapsed;
+        SettingsView.Visibility = tab == 6 ? Visibility.Visible : Visibility.Collapsed;
+
+        UIElement? activeView = tab switch
+        {
+            0 => HomeView,
+            1 => ExploreView,
+            2 => RadioView,
+            3 => LibraryView,
+            4 => SearchView,
+            5 => SettingsMultiEarView,
+            6 => SettingsView,
+            _ => null
+        };
+        if (activeView != null && !_settings.ReduceAnimation)
+        {
+            var slide = new TranslateTransform(0, 14);
+            activeView.RenderTransform = slide;
+            activeView.Opacity = 0;
+            activeView.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
+            slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else if (activeView != null)
+        {
+            activeView.Opacity = 1;
+            activeView.RenderTransform = Transform.Identity;
+        }
 
         var navBtns = new[] { NavHomeBtn, NavExploreBtn, NavRadioBtn, NavLibraryBtn, NavSearchBtn };
         for (int i = 0; i < navBtns.Length; i++)
@@ -435,13 +477,79 @@ public partial class MainWindow : Window
     {
         if (_suppressEvents || _settings == null) return;
         if (GlassCheck == null || PerfGlassCheck == null || ReduceBlurCheck == null ||
-            ReduceAnimCheck == null || BlurLyricsCheck == null) return;
+            ReduceAnimCheck == null || BlurLyricsCheck == null || MinimizeToTrayCheck == null) return;
         _settings.LiquidGlass = GlassCheck.IsChecked == true;
         _settings.BetterGlassPerf = PerfGlassCheck.IsChecked == true;
         _settings.ReduceDynamicBlur = ReduceBlurCheck.IsChecked == true;
         _settings.ReduceAnimation = ReduceAnimCheck.IsChecked == true;
         _settings.BlurUnfocusedLyrics = BlurLyricsCheck.IsChecked == true;
+        _settings.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+        ApplyAppearanceEffects();
         ScheduleSettingsSave();
+    }
+
+    private void EnableDarkWindowFrame()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            int dark = 1;
+            DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+            int rounded = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33, ref rounded, sizeof(int));
+        }
+        catch
+        {
+        }
+    }
+
+    private void ApplyAppearanceEffects()
+    {
+        if (AmbientCanvas == null || FloatingNavPill == null || MiniPlayerBar == null) return;
+
+        bool glass = _settings.LiquidGlass && !_settings.ReduceDynamicBlur;
+        bool useShadows = glass && !_settings.BetterGlassPerf;
+        bool animate = !_settings.ReduceAnimation && glass;
+
+        AmbientCanvas.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
+
+        System.Windows.Media.Brush navBrush = glass
+            ? new LinearGradientBrush(Color.FromArgb(0x99, 0x1A, 0x24, 0x38), Color.FromArgb(0xAA, 0x12, 0x1A, 0x2B), 45)
+            : new SolidColorBrush(Color.FromRgb(0x14, 0x19, 0x23));
+        FloatingNavPill.Background = navBrush;
+        FloatingNavPill.BorderBrush = new SolidColorBrush(glass ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        FloatingNavPill.Effect = useShadows ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 4, Opacity = 0.45 } : null;
+
+        System.Windows.Media.Brush miniBrush = glass
+            ? new LinearGradientBrush(Color.FromArgb(0x9E, 0x1E, 0x2B, 0x42), Color.FromArgb(0xB0, 0x11, 0x19, 0x28), 45)
+            : new SolidColorBrush(Color.FromRgb(0x14, 0x19, 0x23));
+        MiniPlayerBar.Background = miniBrush;
+        MiniPlayerBar.BorderBrush = new SolidColorBrush(glass ? Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
+        MiniPlayerBar.Effect = useShadows ? new DropShadowEffect { Color = Color.FromRgb(0x38, 0xBD, 0xF8), BlurRadius = 24, ShadowDepth = 0, Opacity = 0.22 } : null;
+
+        var cardBrush = new SolidColorBrush(glass ? Color.FromArgb(0x99, 0x14, 0x1C, 0x2B) : Color.FromRgb(0x14, 0x19, 0x23));
+        if (SettingsCardLeft != null) SettingsCardLeft.Background = cardBrush;
+        if (SettingsCardRight != null) SettingsCardRight.Background = cardBrush;
+
+        if (animate)
+        {
+            OrbCyanTransform.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(-140, 140, TimeSpan.FromSeconds(14)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+            OrbCyanTransform.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(-150, 40, TimeSpan.FromSeconds(18)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+            OrbPurpleTransform.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(520, 260, TimeSpan.FromSeconds(16)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+            OrbPurpleTransform.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(240, 80, TimeSpan.FromSeconds(20)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase() });
+        }
+        else
+        {
+            OrbCyanTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            OrbCyanTransform.BeginAnimation(TranslateTransform.YProperty, null);
+            OrbPurpleTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            OrbPurpleTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        }
     }
 
     private void SetupTrayIcon()

@@ -8,7 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,6 +24,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsAndMultiEarSheet(
     vm: SyncSonicViewModel,
+    initialSectionTab: Int = 1,
     onEditLanguages: () -> Unit,
     onRequestCaptureHost: (roomName: String, pin: String) -> Unit,
     onClose: () -> Unit
@@ -36,7 +37,7 @@ fun SettingsAndMultiEarSheet(
     val app by vm.appearance.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
 
-    var sectionTab by remember { mutableIntStateOf(0) } // 0 = Multi-Ear Streaming, 1 = Appearance & Glass
+    var sectionTab by remember(initialSectionTab) { mutableIntStateOf(initialSectionTab) } // 0 = Every Ear, 1 = Settings & Appearance
     var manualIp by remember { mutableStateOf("192.168.1.") }
     var joinPin by remember { mutableStateOf("") }
     var hostRoomName by remember { mutableStateOf("SyncSonic Room") }
@@ -58,9 +59,14 @@ fun SettingsAndMultiEarSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                     }
-                    Text("Settings & Every Ear", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (sectionTab == 1) "Settings" else "Every Ear",
+                        color = Color.White,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 OutlinedButton(onClick = { vm.refreshOutputRoute() }) {
                     Text(if (route.isBluetooth) "BT: ${route.deviceName}" else route.deviceName, fontSize = 11.sp)

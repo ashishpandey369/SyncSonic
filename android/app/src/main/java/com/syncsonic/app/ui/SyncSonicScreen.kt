@@ -105,6 +105,7 @@ fun SyncSonicScreen(
     var showLanguagePicker by remember { mutableStateOf(false) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var settingsInitialTab by remember { mutableIntStateOf(1) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -294,7 +295,7 @@ fun SyncSonicScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (host.broadcasting || recv.connected) Color(0x3338BDF8) else Color(0x1EFFFFFF))
                             .border(1.dp, if (host.broadcasting || recv.connected) AccentBlue else BorderDark, RoundedCornerShape(16.dp))
-                            .clickable { showSettings = true }
+                            .clickable { settingsInitialTab = 0; showSettings = true }
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
@@ -308,14 +309,22 @@ fun SyncSonicScreen(
                         )
                     }
 
+                    IconButton(onClick = { settingsInitialTab = 1; showSettings = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextPrimary)
+                    }
+
                     Box {
                         IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Menu", tint = TextPrimary)
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }, containerColor = CardDark) {
                             DropdownMenuItem(
-                                text = { Text("Settings & Multi-Ear", color = TextPrimary) },
-                                onClick = { menuExpanded = false; showSettings = true }
+                                text = { Text("Settings", color = TextPrimary) },
+                                onClick = { menuExpanded = false; settingsInitialTab = 1; showSettings = true }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Every Ear (Multi-Device)", color = TextPrimary) },
+                                onClick = { menuExpanded = false; settingsInitialTab = 0; showSettings = true }
                             )
                             DropdownMenuItem(
                                 text = { Text("Music Languages", color = TextPrimary) },
@@ -610,6 +619,7 @@ fun SyncSonicScreen(
         AnimatedVisibility(visible = showSettings, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             SettingsAndMultiEarSheet(
                 vm = vm,
+                initialSectionTab = settingsInitialTab,
                 onEditLanguages = { showSettings = false; showLanguagePicker = true },
                 onRequestCaptureHost = onRequestCaptureHost,
                 onClose = { showSettings = false }

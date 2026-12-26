@@ -22,7 +22,7 @@ public sealed class AppSettings
     public int CodecIndex { get; set; } = 1;
     public string SourceId { get; set; } = "";
     public int SourceMode { get; set; } = 0;
-    public bool MinimizeToTray { get; set; } = true;
+    public bool MinimizeToTray { get; set; } = false;
     public DateTime? LastUpdatePromptUtc { get; set; }
     public bool HasSelectedLanguages { get; set; }
     public List<string> PreferredLanguages { get; set; } = new() { "English", "Hindi" };
