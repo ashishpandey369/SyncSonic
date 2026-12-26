@@ -41,6 +41,7 @@ public struct SSEndpointStats
     public int is_default;
     public int enabled;
     public int connected;
+    public int is_source_passthrough;
     public float peak_level;
     public ulong underruns;
     public ulong frames_written;

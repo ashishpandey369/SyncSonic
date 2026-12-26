@@ -131,6 +131,7 @@ int32_t ss_get_output_stats(SyncSonicHandle h, SSEndpointStats* out_arr, int32_t
         out_arr[i].is_default = list[i].is_default ? 1 : 0;
         out_arr[i].enabled = list[i].enabled ? 1 : 0;
         out_arr[i].connected = list[i].connected ? 1 : 0;
+        out_arr[i].is_source_passthrough = list[i].is_source_passthrough ? 1 : 0;
         out_arr[i].peak_level = list[i].peak_level;
         out_arr[i].underruns = list[i].underruns;
         out_arr[i].frames_written = list[i].frames_written;

@@ -70,6 +70,7 @@ struct EndpointStats {
     bool is_default = false;
     bool enabled = false;
     bool connected = true;
+    bool is_source_passthrough = false;
     float peak_level = 0.0f;        // 0.0 to 1.0
     uint64_t underruns = 0;
     uint64_t frames_written = 0;

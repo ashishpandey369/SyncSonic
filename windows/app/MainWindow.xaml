@@ -31,6 +31,16 @@
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="#0D1117"/>
+            <Setter Property="Background" Value="#E6EDF3"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+        </Style>
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+            <Setter Property="Background" Value="#161B22"/>
+            <Setter Property="Padding" Value="8,5"/>
+        </Style>
     </Window.Resources>
 
     <Grid Margin="18">
@@ -168,6 +178,7 @@
                                                 <TextBlock Grid.Column="5" Text="{Binding DelayLabel}" VerticalAlignment="Center" Margin="6,0,10,0" FontSize="12"/>
 
                                                 <CheckBox Grid.Column="6" Content="1-Ear Mono" Foreground="#E6EDF3"
+                                                          ToolTip="Mixes Left + Right equally into both channels so someone wearing 1 earbud hears the full audio."
                                                           IsChecked="{Binding MonoDownmix, Mode=TwoWay}" Tag="{Binding}"
                                                           Checked="ProfileControl_Changed" Unchecked="ProfileControl_Changed"
                                                           VerticalAlignment="Center" Margin="0,0,10,0"/>

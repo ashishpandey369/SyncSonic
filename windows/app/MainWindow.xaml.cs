@@ -236,6 +236,7 @@ public partial class MainWindow : Window
             if (vm != null)
             {
                 vm.Connected = st.connected != 0;
+                vm.IsSourcePassthrough = st.is_source_passthrough != 0;
                 vm.PeakLevel = st.peak_level;
             }
         }

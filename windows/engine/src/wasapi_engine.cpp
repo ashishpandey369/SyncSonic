@@ -22,6 +22,45 @@ const IID kIidIMMDeviceEnumerator = {0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0x
 const IID kIidIAudioClient = {0x1CB9AD4C, 0xDBFA, 0x4C32, {0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2}};
 const IID kIidIAudioCaptureClient = {0xC8ADBD64, 0xE71E, 0x48A0, {0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17}};
 const IID kIidIAudioRenderClient = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2}};
+const IID kIidIAudioEndpointVolume = {0x5CDF2C82, 0x841E, 0x4546, {0x97, 0x22, 0x0C, 0xF7, 0x40, 0x78, 0x22, 0x9A}};
+
+// Minimal IAudioEndpointVolume vtable helper to unmute an endpoint if Windows muted it
+struct IAudioEndpointVolumeVtblMin;
+struct IAudioEndpointVolumeMin { IAudioEndpointVolumeVtblMin* lpVtbl; };
+struct IAudioEndpointVolumeVtblMin {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void*, REFIID, void**);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void*);
+    ULONG (STDMETHODCALLTYPE *Release)(void*);
+    HRESULT (STDMETHODCALLTYPE *RegisterControlChangeNotify)(void*, void*);
+    HRESULT (STDMETHODCALLTYPE *UnregisterControlChangeNotify)(void*, void*);
+    HRESULT (STDMETHODCALLTYPE *GetChannelCount)(void*, UINT*);
+    HRESULT (STDMETHODCALLTYPE *SetMasterVolumeLevel)(void*, float, const GUID*);
+    HRESULT (STDMETHODCALLTYPE *SetMasterVolumeLevelScalar)(void*, float, const GUID*);
+    HRESULT (STDMETHODCALLTYPE *GetMasterVolumeLevel)(void*, float*);
+    HRESULT (STDMETHODCALLTYPE *GetMasterVolumeLevelScalar)(void*, float*);
+    HRESULT (STDMETHODCALLTYPE *SetChannelVolumeLevel)(void*, UINT, float, const GUID*);
+    HRESULT (STDMETHODCALLTYPE *SetChannelVolumeLevelScalar)(void*, UINT, float, const GUID*);
+    HRESULT (STDMETHODCALLTYPE *GetChannelVolumeLevel)(void*, UINT, float*);
+    HRESULT (STDMETHODCALLTYPE *GetChannelVolumeLevelScalar)(void*, UINT, float*);
+    HRESULT (STDMETHODCALLTYPE *SetMute)(void*, BOOL, const GUID*);
+    HRESULT (STDMETHODCALLTYPE *GetMute)(void*, BOOL*);
+};
+
+void ensure_endpoint_unmuted(IMMDevice* dev) {
+    if (!dev) return;
+    IAudioEndpointVolumeMin* ep_vol = nullptr;
+    if (SUCCEEDED(dev->Activate(kIidIAudioEndpointVolume, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&ep_vol))) && ep_vol) {
+        BOOL is_muted = FALSE;
+        if (SUCCEEDED(ep_vol->lpVtbl->GetMute(ep_vol, &is_muted)) && is_muted) {
+            ep_vol->lpVtbl->SetMute(ep_vol, FALSE, nullptr);
+        }
+        float vol = 1.0f;
+        if (SUCCEEDED(ep_vol->lpVtbl->GetMasterVolumeLevelScalar(ep_vol, &vol)) && vol < 0.05f) {
+            ep_vol->lpVtbl->SetMasterVolumeLevelScalar(ep_vol, 0.75f, nullptr);
+        }
+        ep_vol->lpVtbl->Release(ep_vol);
+    }
+}
 
 const PROPERTYKEY kPkeyDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 const PROPERTYKEY kPkeyDeviceEnumeratorName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 24};
@@ -787,6 +826,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
     if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
                                    reinterpret_cast<void**>(&enumerator))) && enumerator) {
         dev = open_device_by_id(enumerator, worker->id, eRender);
+        ensure_endpoint_unmuted(dev);
         if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
             if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
                 constexpr REFERENCE_TIME hns_buf = 600000; // 60ms buffer handles Bluetooth A2DP jitter
@@ -921,6 +961,7 @@ CalibrationResult WasapiEngine::calibrate_endpoint(const std::string& device_id)
     }
 
     render_dev = open_device_by_id(enumerator, device_id, eRender);
+    ensure_endpoint_unmuted(render_dev);
     cap_dev = open_device_by_id(enumerator, "", eCapture);
     if (!render_dev || !cap_dev) {
         cleanup();
@@ -1065,6 +1106,14 @@ std::vector<std::pair<std::string, CalibrationResult>> WasapiEngine::auto_align_
 std::vector<EndpointStats> WasapiEngine::get_output_stats() const {
     auto devices = list_devices(false);
     std::vector<EndpointStats> out;
+    std::string cap_id;
+    {
+        std::lock_guard<std::mutex> slk(source_mtx_);
+        cap_id = active_capture_id_;
+    }
+    const bool loopback_active = running_.load() && (source_mode_.load() == AudioSourceMode::SystemLoopback);
+    const float cap_peak = capture_peak_.load();
+
     std::lock_guard<std::mutex> lk(workers_mtx_);
 
     for (const auto& d : devices) {
@@ -1073,12 +1122,13 @@ std::vector<EndpointStats> WasapiEngine::get_output_stats() const {
         s.name = d.name;
         s.is_bluetooth = d.is_bluetooth;
         s.is_default = d.is_default;
+        s.is_source_passthrough = loopback_active && !cap_id.empty() && (d.id == cap_id);
         auto it = workers_.find(d.id);
         if (it != workers_.end()) {
             const auto& w = it->second;
             s.enabled = w->active.load();
             s.connected = w->connected.load();
-            s.peak_level = w->peak_level.load();
+            s.peak_level = s.is_source_passthrough ? cap_peak : w->peak_level.load();
             s.underruns = w->underruns.load();
             s.frames_written = w->frames_written.load();
             std::lock_guard<std::mutex> plk(w->profile_mtx);

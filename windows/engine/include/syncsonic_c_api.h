@@ -46,6 +46,7 @@ typedef struct {
     int32_t is_default;
     int32_t enabled;
     int32_t connected;
+    int32_t is_source_passthrough;
     float peak_level;
     uint64_t underruns;
     uint64_t frames_written;

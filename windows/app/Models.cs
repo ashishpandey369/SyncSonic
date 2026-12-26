@@ -18,6 +18,7 @@ public sealed class EndpointViewModel : INotifyPropertyChanged
 {
     private bool _enabled;
     private bool _connected = true;
+    private bool _isSourcePassthrough;
     private float _peakLevel;
     private float _volume = 1.0f;
     private float _delayMs;
@@ -45,7 +46,13 @@ public sealed class EndpointViewModel : INotifyPropertyChanged
         set { if (_connected != value) { _connected = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusLabel)); } }
     }
 
-    public string StatusLabel => !Enabled ? "Idle" : (Connected ? "Streaming" : "Disconnected");
+    public bool IsSourcePassthrough
+    {
+        get => _isSourcePassthrough;
+        set { if (_isSourcePassthrough != value) { _isSourcePassthrough = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusLabel)); } }
+    }
+
+    public string StatusLabel => !Enabled ? "Idle" : (!Connected ? "Disconnected" : (IsSourcePassthrough ? "Direct Source" : "Streaming"));
 
     public float PeakLevel
     {
