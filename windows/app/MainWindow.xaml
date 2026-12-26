@@ -187,7 +187,7 @@
                             ToolTip="Click to check or install updates">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="VersionDot" Width="7" Height="7" Fill="#3FB950" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.0 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
+                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.1 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
                         </StackPanel>
                     </Button>
                     <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="14" Padding="9,4" Margin="0,2,6,2">

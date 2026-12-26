@@ -1,9 +1,15 @@
 package com.syncsonic.app.audio
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.syncsonic.app.BuildConfig
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -12,6 +18,16 @@ data class AppUpdateInfo(
     val isFromPlayStore: Boolean = false,
     val latestTag: String = "",
     val downloadUrl: String = ""
+)
+
+data class UpdateDownloadState(
+    val downloading: Boolean = false,
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val statusMessage: String = "",
+    val error: String? = null,
+    val readyToInstallPath: String? = null
 )
 
 object UpdateChecker {
@@ -82,6 +98,118 @@ object UpdateChecker {
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun downloadApk(
+        context: Context,
+        url: String,
+        onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): File {
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val outFile = File(updatesDir, "SyncSonic-update.apk")
+        val tmpFile = File(updatesDir, "SyncSonic-update.apk.part")
+        if (tmpFile.exists()) tmpFile.delete()
+
+        var conn: HttpURLConnection? = null
+        try {
+            var currentUrl = url
+            var redirects = 0
+            while (redirects < 6) {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    setRequestProperty("User-Agent", "SyncSonic-Android/${BuildConfig.VERSION_NAME}")
+                }
+                val code = conn.responseCode
+                if (code in 301..308) {
+                    val loc = conn.getHeaderField("Location") ?: break
+                    conn.disconnect()
+                    currentUrl = loc
+                    redirects++
+                    continue
+                }
+                break
+            }
+            val activeConn = conn ?: throw IllegalStateException("Could not open connection")
+            if (activeConn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${activeConn.responseCode}")
+            }
+
+            val totalBytes = activeConn.contentLengthLong
+            var downloaded = 0L
+            var lastEmitTime = 0L
+            var lastPercent = -1
+
+            activeConn.inputStream.buffered(32 * 1024).use { input ->
+                FileOutputStream(tmpFile).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+
+                        val now = System.currentTimeMillis()
+                        val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else -1
+                        if (pct != lastPercent || now - lastEmitTime >= 80L) {
+                            lastPercent = pct
+                            lastEmitTime = now
+                            val frac = if (totalBytes > 0L) (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else -1f
+                            onProgress(frac, downloaded, totalBytes)
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (outFile.exists()) outFile.delete()
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            onProgress(1f, downloaded, if (totalBytes > 0L) totalBytes else downloaded)
+            return outFile
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.packageManager.canRequestPackageInstalls()
+        } else {
+            true
+        }
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
+    fun installApk(context: Context, apkFile: File): Boolean {
+        return try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 }

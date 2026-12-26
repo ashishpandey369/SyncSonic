@@ -39,7 +39,11 @@ public partial class UpdateDialog : Window
             bool launched = await UpdateChecker.DownloadAndRunInstallerAsync(_info, progress);
             if (launched)
             {
+                StatusTxt.Text = "Restarting SyncSonic to install update...";
+                DownloadBar.Value = 100;
+                Close();
                 _onLaunchingInstaller();
+                return;
             }
             Close();
         }

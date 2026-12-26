@@ -95,6 +95,9 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
+    private val _updateDownload = MutableStateFlow(UpdateDownloadState())
+    val updateDownload: StateFlow<UpdateDownloadState> = _updateDownload.asStateFlow()
+
     private var currentQueue: List<MusicTrackItem> = emptyList()
     private var radioOffset = 0
     private var radioQuery = ""
@@ -283,7 +286,77 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUpdatePrompt() {
-        _showUpdateDialog.value = false
+        if (!_updateDownload.value.downloading) {
+            _showUpdateDialog.value = false
+        }
+    }
+
+    fun startInAppUpdateDownload(info: AppUpdateInfo) {
+        if (_updateDownload.value.downloading) return
+        val ctx = getApplication<Application>()
+
+        val existingPath = _updateDownload.value.readyToInstallPath
+        if (existingPath != null) {
+            val file = java.io.File(existingPath)
+            if (file.exists()) {
+                if (!UpdateChecker.canInstallPackages(ctx)) {
+                    UpdateChecker.openInstallPermissionSettings(ctx)
+                    _updateDownload.value = _updateDownload.value.copy(
+                        statusMessage = "Allow \"Install unknown apps\", then tap Install Update."
+                    )
+                    return
+                }
+                UpdateChecker.installApk(ctx, file)
+                _showUpdateDialog.value = false
+                return
+            }
+        }
+
+        _updateDownload.value = UpdateDownloadState(
+            downloading = true,
+            progress = 0f,
+            statusMessage = "Starting download..."
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val apkFile = UpdateChecker.downloadApk(ctx, info.downloadUrl) { frac, dl, total ->
+                    _updateDownload.value = UpdateDownloadState(
+                        downloading = true,
+                        progress = frac,
+                        downloadedBytes = dl,
+                        totalBytes = total,
+                        statusMessage = if (total > 0L) {
+                            val pct = (frac * 100f).toInt().coerceIn(0, 100)
+                            "Downloading update... $pct%"
+                        } else {
+                            "Downloading update..."
+                        }
+                    )
+                }
+                val canInstall = UpdateChecker.canInstallPackages(ctx)
+                _updateDownload.value = UpdateDownloadState(
+                    downloading = false,
+                    progress = 1f,
+                    downloadedBytes = apkFile.length(),
+                    totalBytes = apkFile.length(),
+                    statusMessage = if (canInstall) "Download complete! Opening installer..."
+                    else "Download complete! Allow \"Install unknown apps\", then tap Install Update.",
+                    readyToInstallPath = apkFile.absolutePath
+                )
+                if (canInstall) {
+                    val launched = UpdateChecker.installApk(ctx, apkFile)
+                    if (launched) _showUpdateDialog.value = false
+                } else {
+                    UpdateChecker.openInstallPermissionSettings(ctx)
+                }
+            } catch (e: Exception) {
+                _updateDownload.value = UpdateDownloadState(
+                    downloading = false,
+                    progress = 0f,
+                    error = "Download failed: ${e.message ?: "Network error"}"
+                )
+            }
+        }
     }
 
     fun refreshOutputRoute() {

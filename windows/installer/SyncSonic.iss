@@ -1,6 +1,6 @@
 ; SyncSonic Windows Installer Script (Inno Setup 6)
 #define MyAppName "SyncSonic"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.3.1"
 #define MyAppPublisher "SyncSonic"
 #define MyAppURL "https://github.com/ashishpandey369/SyncSonic"
 #define MyAppExeName "SyncSonic.exe"
@@ -30,6 +30,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 AppMutex=SyncSonicAppMutex
 CloseApplications=force
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -50,7 +51,7 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: st
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""SyncSonic Audio Sync"" dir=in action=allow protocol=UDP localport=47200-47201"; Flags: runhidden; Tasks: firewall
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runasoriginaluser
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SyncSonic Audio Sync"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"

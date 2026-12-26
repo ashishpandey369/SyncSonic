@@ -28,11 +28,11 @@ public static class UpdateChecker
 
     static UpdateChecker()
     {
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("SyncSonic-Windows/1.2.0");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd($"SyncSonic-Windows/{CurrentVersion.ToString(3)}");
     }
 
     public static Version CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 2, 0, 0);
+        Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 3, 1, 0);
 
     public static async Task<UpdateReleaseInfo?> CheckForUpdateAsync()
     {
@@ -106,7 +106,7 @@ public static class UpdateChecker
 
         var tempPath = Path.Combine(Path.GetTempPath(), info.FileName);
         using var dlHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-        dlHttp.DefaultRequestHeaders.UserAgent.ParseAdd("SyncSonic-Updater/1.2.0");
+        dlHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"SyncSonic-Updater/{CurrentVersion.ToString(3)}");
 
         using var resp = await dlHttp.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead);
         resp.EnsureSuccessStatusCode();
@@ -129,14 +129,20 @@ public static class UpdateChecker
             }
         }
 
-        // Delay 1s so SyncSonic.exe exits completely before Inno Setup replaces the binary,
-        // then run silent installer which auto-relaunches SyncSonic via [Run] postinstall.
+        // Wait for this SyncSonic process to fully exit and release SyncSonicAppMutex / file locks,
+        // then run Inno Setup silently so it updates and auto-relaunches SyncSonic via [Run] postinstall.
+        int currentPid = Environment.ProcessId;
+        var escapedPath = tempPath.Replace("'", "''");
+        var psScript =
+            $"Wait-Process -Id {currentPid} -Timeout 20 -ErrorAction SilentlyContinue; " +
+            "Start-Sleep -Milliseconds 600; " +
+            $"Start-Process -FilePath '{escapedPath}' -ArgumentList '/SILENT','/CLOSEAPPLICATIONS','/NORESTART'";
+
         Process.Start(new ProcessStartInfo
         {
-            FileName = "cmd.exe",
-            Arguments = $"/c timeout /t 1 /nobreak >nul & \"{tempPath}\" /SILENT /CLOSEAPPLICATIONS /NORESTART",
-            UseShellExecute = false,
-            CreateNoWindow = true,
+            FileName = "powershell.exe",
+            Arguments = $"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"{psScript}\"",
+            UseShellExecute = true,
             WindowStyle = ProcessWindowStyle.Hidden
         });
         return true;

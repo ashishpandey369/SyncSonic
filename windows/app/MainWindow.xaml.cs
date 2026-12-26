@@ -433,7 +433,9 @@ public partial class MainWindow : Window
 
     private void AppearanceToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents) return;
+        if (_suppressEvents || _settings == null) return;
+        if (GlassCheck == null || PerfGlassCheck == null || ReduceBlurCheck == null ||
+            ReduceAnimCheck == null || BlurLyricsCheck == null) return;
         _settings.LiquidGlass = GlassCheck.IsChecked == true;
         _settings.BetterGlassPerf = PerfGlassCheck.IsChecked == true;
         _settings.ReduceDynamicBlur = ReduceBlurCheck.IsChecked == true;
@@ -522,6 +524,7 @@ public partial class MainWindow : Window
             _uiTimer.Stop();
             _trayIcon?.Dispose();
             NativeBridge.ss_destroy(_engine);
+            App.ReleaseAppMutex();
             System.Windows.Application.Current.Shutdown();
         }) { Owner = this };
         dlg.ShowDialog();
@@ -562,6 +565,7 @@ public partial class MainWindow : Window
 
     private void ScheduleSettingsSave()
     {
+        if (_saveTimer == null) return;
         _saveTimer.Stop();
         _saveTimer.Start();
     }

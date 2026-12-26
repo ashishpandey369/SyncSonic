@@ -83,6 +83,7 @@ fun SyncSonicScreen(
     val host by vm.hostState.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
     val showUpdateDialog by vm.showUpdateDialog.collectAsState()
+    val updateDownload by vm.updateDownload.collectAsState()
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -155,25 +156,84 @@ fun SyncSonicScreen(
                     )
                 },
                 text = {
-                    Text(
-                        if (upd.isFromPlayStore) "A newer version (${upd.latestTag}) is available on Google Play Store."
-                        else "A newer version (${upd.latestTag}) is available on GitHub.",
-                        color = TextPrimary, fontSize = 13.sp
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            if (upd.isFromPlayStore) "A newer version (${upd.latestTag}) is available on Google Play Store."
+                            else "A newer version (${upd.latestTag}) is available on GitHub.",
+                            color = TextPrimary, fontSize = 13.sp
+                        )
+                        if (updateDownload.downloading || updateDownload.readyToInstallPath != null) {
+                            if (updateDownload.progress >= 0f) {
+                                LinearProgressIndicator(
+                                    progress = { updateDownload.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = AccentGreen,
+                                    trackColor = Color(0xFF0D1117)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                                    color = AccentGreen,
+                                    trackColor = Color(0xFF0D1117)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    updateDownload.statusMessage.ifBlank { "Downloading..." },
+                                    color = TextPrimary,
+                                    fontSize = 11.5.sp
+                                )
+                                val dlMb = updateDownload.downloadedBytes / (1024f * 1024f)
+                                val sizeLabel = if (updateDownload.totalBytes > 0L) {
+                                    val totMb = updateDownload.totalBytes / (1024f * 1024f)
+                                    "%.1f / %.1f MB".format(dlMb, totMb)
+                                } else {
+                                    "%.1f MB".format(dlMb)
+                                }
+                                Text(sizeLabel, color = TextMuted, fontSize = 11.5.sp)
+                            }
+                        }
+                        updateDownload.error?.let { err ->
+                            Text(err, color = Color(0xFFF85149), fontSize = 12.sp)
+                        }
+                    }
                 },
                 confirmButton = {
                     Button(
+                        enabled = !updateDownload.downloading,
                         onClick = {
-                            vm.dismissUpdatePrompt()
-                            val targetUri = if (upd.isFromPlayStore) Uri.parse("market://details?id=${context.packageName}") else Uri.parse(upd.downloadUrl)
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, targetUri)) }
-                                .onFailure { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl))) }
+                            if (upd.isFromPlayStore) {
+                                vm.dismissUpdatePrompt()
+                                val targetUri = Uri.parse("market://details?id=${context.packageName}")
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, targetUri)) }
+                                    .onFailure { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl))) }
+                            } else if (upd.downloadUrl.endsWith(".apk", ignoreCase = true)) {
+                                vm.startInAppUpdateDownload(upd)
+                            } else {
+                                vm.dismissUpdatePrompt()
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGreen)
-                    ) { Text(if (upd.isFromPlayStore) "Update on Play Store" else "Update") }
+                    ) {
+                        Text(
+                            when {
+                                upd.isFromPlayStore -> "Update on Play Store"
+                                updateDownload.downloading -> "Downloading..."
+                                updateDownload.readyToInstallPath != null -> "Install Update"
+                                else -> "Update Now"
+                            }
+                        )
+                    }
                 },
                 dismissButton = {
-                    TextButton(onClick = { vm.dismissUpdatePrompt() }) { Text("Later", color = TextMuted) }
+                    TextButton(
+                        enabled = !updateDownload.downloading,
+                        onClick = { vm.dismissUpdatePrompt() }
+                    ) { Text("Later", color = TextMuted) }
                 }
             )
         }
