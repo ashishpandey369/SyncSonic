@@ -6,10 +6,11 @@ Cross-platform multi-Bluetooth & synchronized Wi-Fi audio streaming for **Window
 - **Windows Setup Installer (`SyncSonic-Setup.exe`) & Android APK (`app-debug.apk`):** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
 - **Windows Portable App (`.exe` in repo — requires .NET 9 Desktop Runtime):** [`downloads/SyncSonic.exe`](downloads/SyncSonic.exe)
 
-### Windows SmartScreen Note
-Until binaries are Authenticode-signed with a publicly trusted Code Signing Certificate, Windows Defender SmartScreen shows *"Windows protected your PC"* on first launch for any newly released `.exe`.
-- **Users:** Click **More info → Run anyway** (or build locally from source).
-- **Maintainers (to eliminate SmartScreen permanently):** Add `SIGNING_CERT_BASE64` and `SIGNING_CERT_PASSWORD` to GitHub Repository Secrets (or enroll in SignPath Foundation / Azure Trusted Signing). [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically signs `SyncSonic.exe` and `SyncSonic-Setup.exe` when those secrets are present.
+### Windows SmartScreen & Public Code Signing
+Until binaries are Authenticode-signed with a publicly trusted Code Signing Certificate, Windows Defender SmartScreen shows *"Windows protected your PC"* on first launch for newly released `.exe` files.
+- **For Open-Source Maintainers (Recommended — Free or Low-Cost Public Signing):**
+  - **Free OSS option:** Apply at [SignPath Foundation](https://signpath.org/) for your public GitHub repo.
+  - **Microsoft Official option:** Enable **Azure Trusted Signing** and set GitHub Secrets `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_SIGNING_PROFILE` (or `SIGNING_CERT_BASE64` + `SIGNING_CERT_PASSWORD` for any DigiCert/Sectigo PFX). [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically signs `SyncSonic-Setup.exe` when configured.
 
 ## Architecture
 - [`core/`](core/): Shared OS-independent C++20 engine

@@ -2,6 +2,7 @@ package com.syncsonic.app.ui
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -59,18 +60,48 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
     val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
 
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     init {
         val intent = Intent(app, ReceiverService::class.java).apply {
             action = ReceiverService.ACTION_START_DISCOVERY
         }
         app.startService(intent)
+        checkForUpdate(autoPopup = true)
+    }
+
+    fun checkForUpdate(autoPopup: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
-            _updateInfo.value = UpdateChecker.checkForUpdate(getApplication())
+            val info = UpdateChecker.checkForUpdate(getApplication())
+            _updateInfo.value = info
+            if (info != null) {
+                if (!autoPopup) {
+                    _showUpdateDialog.value = true
+                } else {
+                    val prefs = getApplication<Application>().getSharedPreferences("syncsonic_prefs", Context.MODE_PRIVATE)
+                    val lastMs = prefs.getLong("last_update_prompt_ms", 0L)
+                    val nowMs = System.currentTimeMillis()
+                    val oneWeekMs = 7L * 24L * 60L * 60L * 1000L
+                    if (nowMs - lastMs >= oneWeekMs) {
+                        prefs.edit().putLong("last_update_prompt_ms", nowMs).apply()
+                        _showUpdateDialog.value = true
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdatePrompt() {
+        if (_updateInfo.value != null) {
+            _showUpdateDialog.value = true
+        } else {
+            checkForUpdate(autoPopup = false)
         }
     }
 
     fun dismissUpdatePrompt() {
-        _updateInfo.value = null
+        _showUpdateDialog.value = false
     }
 
     fun refreshOutputRoute() {

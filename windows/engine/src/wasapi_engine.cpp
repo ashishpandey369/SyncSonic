@@ -62,6 +62,33 @@ void ensure_endpoint_unmuted(IMMDevice* dev) {
     }
 }
 
+bool read_endpoint_volume(IMMDevice* dev, float& out_vol, bool& out_muted) {
+    if (!dev) return false;
+    IAudioEndpointVolumeMin* ep_vol = nullptr;
+    if (FAILED(dev->Activate(kIidIAudioEndpointVolume, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&ep_vol))) || !ep_vol) {
+        return false;
+    }
+    BOOL muted = FALSE;
+    float vol = 1.0f;
+    ep_vol->lpVtbl->GetMasterVolumeLevelScalar(ep_vol, &vol);
+    ep_vol->lpVtbl->GetMute(ep_vol, &muted);
+    ep_vol->lpVtbl->Release(ep_vol);
+    out_vol = vol;
+    out_muted = (muted != FALSE);
+    return true;
+}
+
+void write_endpoint_volume(IMMDevice* dev, float vol_scalar, bool mute) {
+    if (!dev) return;
+    IAudioEndpointVolumeMin* ep_vol = nullptr;
+    if (FAILED(dev->Activate(kIidIAudioEndpointVolume, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&ep_vol))) || !ep_vol) {
+        return;
+    }
+    ep_vol->lpVtbl->SetMute(ep_vol, mute ? TRUE : FALSE, nullptr);
+    ep_vol->lpVtbl->SetMasterVolumeLevelScalar(ep_vol, std::clamp(vol_scalar, 0.0f, 1.0f), nullptr);
+    ep_vol->lpVtbl->Release(ep_vol);
+}
+
 const PROPERTYKEY kPkeyDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 const PROPERTYKEY kPkeyDeviceEnumeratorName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 24};
 const GUID kSubFormatIeeeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
@@ -479,7 +506,63 @@ bool WasapiEngine::update_listener_profile(const std::string& device_id, const L
         it->second->profile = profile;
     }
     it->second->profile_dirty.store(true);
+
+    // If this device is the Direct Source loopback device, control its Windows endpoint volume/mute directly
+    if (running_.load() && source_mode_.load() == AudioSourceMode::SystemLoopback) {
+        std::string cap_id;
+        {
+            std::lock_guard<std::mutex> slk(source_mtx_);
+            cap_id = active_capture_id_;
+        }
+        if (!cap_id.empty() && cap_id == device_id) {
+            apply_passthrough_volume(device_id, profile);
+        }
+    }
     return true;
+}
+
+void WasapiEngine::apply_passthrough_volume(const std::string& device_id, const ListenerProfile& profile) {
+    ComScope com;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                reinterpret_cast<void**>(&enumerator))) || !enumerator) {
+        return;
+    }
+    IMMDevice* dev = open_device_by_id(enumerator, device_id, eRender);
+    if (dev) {
+        if (!passthrough_vol_saved_) {
+            passthrough_vol_saved_ = read_endpoint_volume(dev, saved_passthrough_vol_, saved_passthrough_muted_);
+        }
+        const bool should_mute = profile.muted || (profile.volume <= 0.005f);
+        // Scale 0..1 slider cleanly against saved hardware baseline (or direct 0..100%)
+        const float target_vol = std::clamp(profile.volume, 0.0f, 1.0f);
+        write_endpoint_volume(dev, target_vol, should_mute);
+        safe_release(dev);
+    }
+    safe_release(enumerator);
+}
+
+void WasapiEngine::restore_passthrough_volume() {
+    if (!passthrough_vol_saved_) return;
+    std::string cap_id;
+    {
+        std::lock_guard<std::mutex> slk(source_mtx_);
+        cap_id = active_capture_id_;
+    }
+    passthrough_vol_saved_ = false;
+    if (cap_id.empty()) return;
+
+    ComScope com;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                   reinterpret_cast<void**>(&enumerator))) && enumerator) {
+        IMMDevice* dev = open_device_by_id(enumerator, cap_id, eRender);
+        if (dev) {
+            write_endpoint_volume(dev, saved_passthrough_vol_, saved_passthrough_muted_);
+            safe_release(dev);
+        }
+        safe_release(enumerator);
+    }
 }
 
 ListenerProfile WasapiEngine::get_listener_profile(const std::string& device_id) const {
@@ -556,12 +639,29 @@ bool WasapiEngine::start() {
     }
 
     capture_thread_ = std::thread(&WasapiEngine::capture_loop, this);
+
+    // Sync initial Direct Source hardware volume if enabled and below 100% or muted
+    if (source_mode_.load() == AudioSourceMode::SystemLoopback && !active_capture_id_.empty()) {
+        std::lock_guard<std::mutex> lk(workers_mtx_);
+        auto it = workers_.find(active_capture_id_);
+        if (it != workers_.end() && it->second->active.load()) {
+            ListenerProfile p;
+            {
+                std::lock_guard<std::mutex> plk(it->second->profile_mtx);
+                p = it->second->profile;
+            }
+            if (p.muted || p.volume <= 0.005f) {
+                apply_passthrough_volume(active_capture_id_, p);
+            }
+        }
+    }
     return true;
 }
 
 void WasapiEngine::stop() {
     if (!running_.exchange(false)) return;
 
+    restore_passthrough_volume();
     if (capture_thread_.joinable()) capture_thread_.join();
     if (whisper_thread_.joinable()) whisper_thread_.join();
 

@@ -111,9 +111,9 @@ void ListenerDsp::update_profile(const ListenerProfile& profile) {
     }
 
     const float sr = static_cast<float>(sample_rate_);
-    low_shelf_.set_low_shelf(sr, 120.0f, std::clamp(profile_.bass_db, -12.0f, 12.0f));
+    low_shelf_.set_low_shelf(sr, 140.0f, std::clamp(profile_.bass_db, -12.0f, 12.0f));
     mid_peak_.set_peaking(sr, 1000.0f, std::clamp(profile_.mid_db, -12.0f, 12.0f), 1.0f);
-    high_shelf_.set_high_shelf(sr, 6000.0f, std::clamp(profile_.treble_db, -12.0f, 12.0f));
+    high_shelf_.set_high_shelf(sr, 4500.0f, std::clamp(profile_.treble_db, -12.0f, 12.0f));
 
     const float clamped_ms = std::clamp(profile_.delay_ms, 0.0f, kMaxDelaySec * 1000.0f);
     const size_t max_frames = delay_buf_.size() / channels_;

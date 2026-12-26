@@ -23,6 +23,7 @@ public sealed class AppSettings
     public string SourceId { get; set; } = "";
     public int SourceMode { get; set; } = 0;
     public bool MinimizeToTray { get; set; } = true;
+    public DateTime? LastUpdatePromptUtc { get; set; }
     public Dictionary<string, SavedEndpointSetting> Endpoints { get; set; } = new();
 }
 

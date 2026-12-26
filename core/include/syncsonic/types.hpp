@@ -39,24 +39,24 @@ inline void apply_eq_preset_gains(ListenerProfile& profile) {
             profile.treble_db = 0.0f;
             break;
         case EqPreset::BassBoost:
-            profile.bass_db = 6.5f;
-            profile.mid_db = -1.0f;
-            profile.treble_db = 1.0f;
+            profile.bass_db = 9.5f;
+            profile.mid_db = -2.0f;
+            profile.treble_db = 1.5f;
             break;
         case EqPreset::VocalClarity:
-            profile.bass_db = -3.0f;
-            profile.mid_db = 5.5f;
-            profile.treble_db = 2.5f;
+            profile.bass_db = -5.0f;
+            profile.mid_db = 7.0f;
+            profile.treble_db = 3.5f;
             break;
         case EqPreset::TrebleBoost:
-            profile.bass_db = 0.0f;
-            profile.mid_db = 0.5f;
-            profile.treble_db = 6.0f;
+            profile.bass_db = -1.0f;
+            profile.mid_db = 1.0f;
+            profile.treble_db = 8.5f;
             break;
         case EqPreset::Cinema:
-            profile.bass_db = 5.0f;
+            profile.bass_db = 7.5f;
             profile.mid_db = 2.5f;
-            profile.treble_db = 3.5f;
+            profile.treble_db = 5.0f;
             break;
         case EqPreset::Custom:
             break;

@@ -93,7 +93,21 @@ public sealed class EndpointViewModel : INotifyPropertyChanged
     public EqPresetOption EqPreset
     {
         get => _eqPreset;
-        set { if (_eqPreset != value) { _eqPreset = value; OnPropertyChanged(); } }
+        set
+        {
+            if (_eqPreset != value)
+            {
+                _eqPreset = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(EqPresetIndex));
+            }
+        }
+    }
+
+    public int EqPresetIndex
+    {
+        get => Math.Clamp((int)_eqPreset, 0, 4);
+        set => EqPreset = (EqPresetOption)Math.Clamp(value, 0, 4);
     }
 
     public string CalibrationNote

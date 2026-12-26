@@ -72,6 +72,14 @@
             </StackPanel>
 
             <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="VersionBadgeBtn" Margin="0,2,8,2" Padding="10,4" Cursor="Hand"
+                        Background="#163826" BorderBrush="#2EA043" BorderThickness="1" Click="VersionBadgeBtn_Click"
+                        ToolTip="Click to check for updates or install available update">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="VersionDot" Width="8" Height="8" Fill="#3FB950" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="VersionBadgeTxt" Text="v1.2.1 • Latest" FontSize="11" FontWeight="SemiBold" Foreground="#3FB950"/>
+                    </StackPanel>
+                </Button>
                 <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#30363D" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,2,8,2" VerticalAlignment="Center">
                     <TextBlock x:Name="StatusPillTxt" Text="READY" FontSize="11" FontWeight="Bold" Foreground="#8B949E"/>
                 </Border>
@@ -191,9 +199,9 @@
                                                           Checked="ProfileControl_Changed" Unchecked="ProfileControl_Changed"
                                                           VerticalAlignment="Center" Margin="0,0,8,0"/>
 
-                                                <ComboBox Grid.Column="7" SelectedIndex="{Binding EqPreset, Mode=TwoWay}"
+                                                <ComboBox Grid.Column="7" SelectedIndex="{Binding EqPresetIndex, Mode=TwoWay}"
                                                           Tag="{Binding}" SelectionChanged="EqCombo_SelectionChanged" Height="25" FontSize="11.5">
-                                                    <ComboBoxItem Content="EQ: Flat"/>
+                                                    <ComboBoxItem Content="EQ: Normal"/>
                                                     <ComboBoxItem Content="EQ: Bass Boost"/>
                                                     <ComboBoxItem Content="EQ: Vocal Clarity"/>
                                                     <ComboBoxItem Content="EQ: Treble Boost"/>

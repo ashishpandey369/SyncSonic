@@ -133,6 +133,13 @@ private:
     std::atomic<bool> watcher_running_{false};
     std::thread watcher_thread_;
     void device_watcher_loop();
+
+    // Preserved Windows endpoint volume/mute for Direct Source device when controlled by SyncSonic
+    bool passthrough_vol_saved_{false};
+    float saved_passthrough_vol_{1.0f};
+    bool saved_passthrough_muted_{false};
+    void apply_passthrough_volume(const std::string& device_id, const ListenerProfile& profile);
+    void restore_passthrough_volume();
 };
 
 } // namespace syncsonic::win

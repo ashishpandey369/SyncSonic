@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _uiTimer;
     private readonly AppSettings _settings;
     private WinForms.NotifyIcon? _trayIcon;
+    private UpdateReleaseInfo? _availableUpdate;
     private bool _suppressEvents;
     private bool _reallyExiting;
 
@@ -71,10 +72,40 @@ public partial class MainWindow : Window
 
     private async Task CheckForUpdatesOnStartupAsync()
     {
-        var update = await UpdateChecker.CheckForUpdateAsync();
-        if (update == null || !IsVisible) return;
+        var curVer = UpdateChecker.CurrentVersion.ToString(3);
+        VersionBadgeTxt.Text = $"v{curVer} • Checking...";
 
-        var dlg = new UpdateDialog(update, () =>
+        _availableUpdate = await UpdateChecker.CheckForUpdateAsync();
+        if (_availableUpdate != null)
+        {
+            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x23, 0x08));
+            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD2, 0x99, 0x22));
+            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
+            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0xF0, 0x88, 0x3E));
+            VersionBadgeTxt.Text = $"Update Available ({_availableUpdate.TagName})";
+
+            var lastPrompt = _settings.LastUpdatePromptUtc;
+            bool weekElapsed = !lastPrompt.HasValue || (DateTime.UtcNow - lastPrompt.Value) >= TimeSpan.FromDays(7);
+            if (weekElapsed && IsVisible)
+            {
+                _settings.LastUpdatePromptUtc = DateTime.UtcNow;
+                SettingsStore.Save(_settings);
+                ShowUpdateDialog(_availableUpdate);
+            }
+        }
+        else
+        {
+            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x16, 0x38, 0x26));
+            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0xA0, 0x43));
+            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
+            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
+            VersionBadgeTxt.Text = $"v{curVer} • Latest";
+        }
+    }
+
+    private void ShowUpdateDialog(UpdateReleaseInfo info)
+    {
+        var dlg = new UpdateDialog(info, () =>
         {
             _reallyExiting = true;
             Close();
@@ -83,6 +114,18 @@ public partial class MainWindow : Window
             Owner = this
         };
         dlg.ShowDialog();
+    }
+
+    private async void VersionBadgeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_availableUpdate != null)
+        {
+            ShowUpdateDialog(_availableUpdate);
+            return;
+        }
+        VersionBadgeBtn.IsEnabled = false;
+        await CheckForUpdatesOnStartupAsync();
+        VersionBadgeBtn.IsEnabled = true;
     }
 
     private void SetupTrayIcon()
