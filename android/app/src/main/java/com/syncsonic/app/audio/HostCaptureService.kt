@@ -38,6 +38,7 @@ class HostCaptureService : Service() {
 
     companion object {
         const val ACTION_START_TONE_HOST = "com.syncsonic.HOST_TONE"
+        const val ACTION_START_IN_APP_HOST = "com.syncsonic.HOST_IN_APP"
         const val ACTION_START_CAPTURE_HOST = "com.syncsonic.HOST_CAPTURE"
         const val ACTION_STOP_HOST = "com.syncsonic.HOST_STOP"
         const val EXTRA_ROOM_NAME = "room_name"
@@ -77,7 +78,12 @@ class HostCaptureService : Service() {
             ACTION_START_TONE_HOST -> {
                 roomName = intent.getStringExtra(EXTRA_ROOM_NAME)?.ifBlank { null } ?: "Android SyncSonic"
                 pin = intent.getStringExtra(EXTRA_PIN) ?: ""
-                startHosting(useSystemCapture = false, resultCode = 0, resultData = null)
+                startHosting(mode = 0, resultCode = 0, resultData = null)
+            }
+            ACTION_START_IN_APP_HOST -> {
+                roomName = intent.getStringExtra(EXTRA_ROOM_NAME)?.ifBlank { null } ?: "SyncSonic Music Room"
+                pin = intent.getStringExtra(EXTRA_PIN) ?: ""
+                startHosting(mode = 2, resultCode = 0, resultData = null)
             }
             ACTION_START_CAPTURE_HOST -> {
                 roomName = intent.getStringExtra(EXTRA_ROOM_NAME)?.ifBlank { null } ?: "Android SyncSonic"
@@ -85,7 +91,7 @@ class HostCaptureService : Service() {
                 val rc = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 @Suppress("DEPRECATION")
                 val data = intent.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
-                startHosting(useSystemCapture = true, resultCode = rc, resultData = data)
+                startHosting(mode = 1, resultCode = rc, resultData = data)
             }
         }
         return START_NOT_STICKY
@@ -97,7 +103,8 @@ class HostCaptureService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun startHosting(useSystemCapture: Boolean, resultCode: Int, resultData: Intent?) {
+    private fun startHosting(mode: Int, resultCode: Int, resultData: Intent?) {
+        // mode: 0 = TestTone, 1 = SystemCapture, 2 = InAppMusicTee
         stopHosting()
         ensureChannel()
         val notif = NotificationCompat.Builder(this, "syncsonic_host_channel")
@@ -109,7 +116,12 @@ class HostCaptureService : Service() {
         startForeground(1002, notif)
 
         running.set(true)
-        _state.value = HostState(true, roomName, 0, if (useSystemCapture) "Streaming Android System Audio" else "Streaming Built-in Test Tone")
+        val label = when (mode) {
+            1 -> "Streaming Android System Audio"
+            2 -> "Streaming In-App SyncSonic Music"
+            else -> "Streaming Built-in Test Tone"
+        }
+        _state.value = HostState(true, roomName, 0, label)
 
         val cSock = DatagramSocket(SyncProtocol.DEFAULT_CONTROL_PORT).apply {
             broadcast = true
@@ -197,12 +209,37 @@ class HostCaptureService : Service() {
         }.start()
 
         // Audio Capture + Broadcast loop
+        if (mode == 2) {
+            val busListener = InAppAudioBus.PcmListener { pcm, frames ->
+                if (!running.get() || clients.isEmpty()) return@PcmListener
+                val ptsUs = (System.nanoTime() / 1000L) + 80_000L
+                val pktBytes = NativeEngine.nativeEncodeAudioFrame(
+                    pcm, frames, seqGen.getAndIncrement(), ptsUs, 1
+                )
+                if (pktBytes != null) {
+                    clients.values.forEach { client ->
+                        runCatching {
+                            aSock.send(DatagramPacket(pktBytes, pktBytes.size, client.address, client.audioPort))
+                        }
+                    }
+                }
+            }
+            InAppAudioBus.addListener(busListener)
+            Thread {
+                while (running.get()) {
+                    Thread.sleep(100)
+                }
+                InAppAudioBus.removeListener(busListener)
+            }.start()
+            return
+        }
+
         Thread {
             val frameSamples = 480
             val pcm = ShortArray(frameSamples * 2)
             var record: AudioRecord? = null
 
-            if (useSystemCapture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && resultData != null) {
+            if (mode == 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && resultData != null) {
                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 mediaProjection = mpm.getMediaProjection(resultCode, resultData)
                 val proj = mediaProjection

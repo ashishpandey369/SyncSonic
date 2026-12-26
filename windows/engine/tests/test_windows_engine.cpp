@@ -11,7 +11,9 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <thread>
 #include <vector>
@@ -153,10 +155,69 @@ static void test_c_api_smoke() {
     std::cout << "[PASS] test_c_api_smoke (IPs: " << ips << ")\n";
 }
 
+static void test_in_app_media_player_wav() {
+    // Write a short 0.4s 440Hz stereo WAV file in temp dir and play it via MediaFoundation -> WasapiEngine
+    const std::string wav_path = "test_syncsonic_tone.wav";
+    constexpr uint32_t sr = 48000;
+    constexpr uint16_t ch = 2;
+    constexpr uint32_t frames = sr * 4 / 10;
+    constexpr uint32_t data_bytes = frames * ch * sizeof(int16_t);
+    {
+        std::ofstream f(wav_path, std::ios::binary);
+        const uint32_t chunk_size = 36 + data_bytes;
+        const uint32_t fmt_size = 16;
+        const uint16_t audio_fmt = 1;
+        const uint32_t byte_rate = sr * ch * 2;
+        const uint16_t block_align = ch * 2;
+        const uint16_t bps = 16;
+        f.write("RIFF", 4);
+        f.write(reinterpret_cast<const char*>(&chunk_size), 4);
+        f.write("WAVEfmt ", 8);
+        f.write(reinterpret_cast<const char*>(&fmt_size), 4);
+        f.write(reinterpret_cast<const char*>(&audio_fmt), 2);
+        f.write(reinterpret_cast<const char*>(&ch), 2);
+        f.write(reinterpret_cast<const char*>(&sr), 4);
+        f.write(reinterpret_cast<const char*>(&byte_rate), 4);
+        f.write(reinterpret_cast<const char*>(&block_align), 2);
+        f.write(reinterpret_cast<const char*>(&bps), 2);
+        f.write("data", 4);
+        f.write(reinterpret_cast<const char*>(&data_bytes), 4);
+        for (uint32_t i = 0; i < frames; ++i) {
+            int16_t s = static_cast<int16_t>(std::lrintf(12000.0 * std::sin(2.0 * 3.14159265 * 440.0 * i / sr)));
+            f.write(reinterpret_cast<const char*>(&s), 2);
+            f.write(reinterpret_cast<const char*>(&s), 2);
+        }
+    }
+
+    SyncSonicHandle h = ss_create();
+    assert(h != nullptr);
+    assert(ss_media_play(h, wav_path.c_str()) == 1);
+    float max_peak = 0.0f;
+    for (int i = 0; i < 100; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        max_peak = std::max(max_peak, ss_get_capture_peak(h));
+        if (max_peak > 0.05f) break;
+    }
+    SSMediaStatus st{};
+    ss_media_get_status(h, &st);
+    if (st.error[0] != '\0' || max_peak <= 0.05f) {
+        std::cerr << "MediaPlayer status: active=" << st.active << " loading=" << st.loading
+                  << " pos=" << st.position_ms << " dur=" << st.duration_ms
+                  << " peak=" << max_peak << " err=" << st.error << "\n";
+    }
+    assert(st.error[0] == '\0');
+    assert(max_peak > 0.05f);
+    ss_media_stop(h);
+    ss_destroy(h);
+    std::remove(wav_path.c_str());
+    std::cout << "[PASS] test_in_app_media_player_wav (MediaFoundation -> WasapiEngine verified)\n";
+}
+
 int main() {
     test_wasapi_device_enumeration_and_testtone();
     test_network_host_end_to_end_udp_sync();
     test_c_api_smoke();
+    test_in_app_media_player_wav();
     std::cout << "ALL WINDOWS ENGINE TESTS PASSED!\n";
     return 0;
 }

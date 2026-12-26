@@ -68,6 +68,16 @@ typedef struct {
     char message[256];
 } SSCalibrationResult;
 
+typedef struct {
+    int32_t active;
+    int32_t paused;
+    int32_t loading;
+    int32_t eof;
+    int64_t position_ms;
+    int64_t duration_ms;
+    char error[256];
+} SSMediaStatus;
+
 SYNCSONIC_API SyncSonicHandle ss_create(void);
 SYNCSONIC_API void ss_destroy(SyncSonicHandle h);
 
@@ -94,6 +104,13 @@ SYNCSONIC_API void ss_stop_network_host(SyncSonicHandle h);
 SYNCSONIC_API int32_t ss_is_network_host_running(SyncSonicHandle h);
 SYNCSONIC_API int32_t ss_get_network_clients(SyncSonicHandle h, SSNetworkClient* out_arr, int32_t max_count);
 SYNCSONIC_API int32_t ss_get_local_ips(SyncSonicHandle h, char* out_csv, int32_t buf_len);
+
+SYNCSONIC_API int32_t ss_media_play(SyncSonicHandle h, const char* url_or_path);
+SYNCSONIC_API void ss_media_pause(SyncSonicHandle h);
+SYNCSONIC_API void ss_media_resume(SyncSonicHandle h);
+SYNCSONIC_API void ss_media_stop(SyncSonicHandle h);
+SYNCSONIC_API void ss_media_seek(SyncSonicHandle h, int64_t position_ms);
+SYNCSONIC_API void ss_media_get_status(SyncSonicHandle h, SSMediaStatus* out_status);
 
 #ifdef __cplusplus
 }

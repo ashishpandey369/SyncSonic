@@ -1,4 +1,5 @@
 #include "syncsonic_c_api.h"
+#include "media_player.hpp"
 #include "network_host.hpp"
 #include "wasapi_engine.hpp"
 
@@ -10,12 +11,16 @@ namespace {
 struct SyncSonicInstance {
     syncsonic::win::WasapiEngine wasapi;
     syncsonic::win::NetworkHost net;
+    syncsonic::win::MediaPlayer player;
 
     SyncSonicInstance() {
         wasapi.set_network_audio_callback([this](const float* pcm, uint32_t frames) {
             if (net.is_running()) {
                 net.broadcast_audio(pcm, frames);
             }
+        });
+        player.set_pcm_callback([this](const float* pcm, uint32_t frames) {
+            wasapi.push_in_app_audio(pcm, frames);
         });
     }
 };
@@ -35,6 +40,7 @@ SyncSonicHandle ss_create(void) {
 void ss_destroy(SyncSonicHandle h) {
     if (!h) return;
     auto* inst = static_cast<SyncSonicInstance*>(h);
+    inst->player.stop();
     inst->wasapi.stop();
     inst->net.stop();
     delete inst;
@@ -61,9 +67,9 @@ int32_t ss_list_devices(SyncSonicHandle h, int32_t capture_devices, SSDeviceInfo
 void ss_set_source(SyncSonicHandle h, int32_t source_mode, const char* loopback_device_id) {
     if (!h) return;
     auto* inst = static_cast<SyncSonicInstance*>(h);
-    auto mode = (source_mode == 1)
-                    ? syncsonic::win::AudioSourceMode::TestTone
-                    : syncsonic::win::AudioSourceMode::SystemLoopback;
+    auto mode = syncsonic::win::AudioSourceMode::SystemLoopback;
+    if (source_mode == 1) mode = syncsonic::win::AudioSourceMode::TestTone;
+    else if (source_mode == 2) mode = syncsonic::win::AudioSourceMode::InAppMedia;
     inst->wasapi.set_source(mode, loopback_device_id ? std::string(loopback_device_id) : "");
 }
 
@@ -210,6 +216,49 @@ int32_t ss_get_local_ips(SyncSonicHandle h, char* out_csv, int32_t buf_len) {
     }
     std::snprintf(out_csv, static_cast<size_t>(buf_len), "%s", joined.c_str());
     return static_cast<int32_t>(ips.size());
+}
+
+int32_t ss_media_play(SyncSonicHandle h, const char* url_or_path) {
+    if (!h || !url_or_path) return 0;
+    auto* inst = static_cast<SyncSonicInstance*>(h);
+    inst->wasapi.set_source(syncsonic::win::AudioSourceMode::InAppMedia, "");
+    if (!inst->wasapi.is_running()) {
+        inst->wasapi.start();
+    }
+    return inst->player.play(url_or_path) ? 1 : 0;
+}
+
+void ss_media_pause(SyncSonicHandle h) {
+    if (!h) return;
+    static_cast<SyncSonicInstance*>(h)->player.pause();
+}
+
+void ss_media_resume(SyncSonicHandle h) {
+    if (!h) return;
+    static_cast<SyncSonicInstance*>(h)->player.resume();
+}
+
+void ss_media_stop(SyncSonicHandle h) {
+    if (!h) return;
+    static_cast<SyncSonicInstance*>(h)->player.stop();
+}
+
+void ss_media_seek(SyncSonicHandle h, int64_t position_ms) {
+    if (!h) return;
+    static_cast<SyncSonicInstance*>(h)->player.seek(position_ms);
+}
+
+void ss_media_get_status(SyncSonicHandle h, SSMediaStatus* out_status) {
+    if (!h || !out_status) return;
+    auto st = static_cast<SyncSonicInstance*>(h)->player.status();
+    std::memset(out_status, 0, sizeof(SSMediaStatus));
+    out_status->active = st.active ? 1 : 0;
+    out_status->paused = st.paused ? 1 : 0;
+    out_status->loading = st.loading ? 1 : 0;
+    out_status->eof = st.eof ? 1 : 0;
+    out_status->position_ms = st.position_ms;
+    out_status->duration_ms = st.duration_ms;
+    copy_cstr(out_status->error, st.error);
 }
 
 } // extern "C"

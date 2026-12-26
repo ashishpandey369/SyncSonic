@@ -70,6 +70,19 @@ public struct SSCalibrationResult
     public string message;
 }
 
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+public struct SSMediaStatus
+{
+    public int active;
+    public int paused;
+    public int loading;
+    public int eof;
+    public long position_ms;
+    public long duration_ms;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+    public string error;
+}
+
 public static class NativeBridge
 {
     private const string DllName = "syncsonic_engine.dll";
@@ -133,4 +146,22 @@ public static class NativeBridge
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     public static extern int ss_get_local_ips(IntPtr handle, System.Text.StringBuilder out_csv, int buf_len);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    public static extern int ss_media_play(IntPtr handle, string url_or_path);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void ss_media_pause(IntPtr handle);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void ss_media_resume(IntPtr handle);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void ss_media_stop(IntPtr handle);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void ss_media_seek(IntPtr handle, long position_ms);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void ss_media_get_status(IntPtr handle, out SSMediaStatus out_status);
 }

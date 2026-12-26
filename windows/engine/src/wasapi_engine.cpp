@@ -639,6 +639,11 @@ void WasapiEngine::set_network_audio_callback(AudioFrameCallback cb) {
     net_cb_ = std::move(cb);
 }
 
+void WasapiEngine::push_in_app_audio(const float* pcm_48k_stereo, uint32_t frame_count) {
+    if (!running_.load() || source_mode_.load() != AudioSourceMode::InAppMedia) return;
+    dispatch_audio_frame(pcm_48k_stereo, frame_count);
+}
+
 bool WasapiEngine::start() {
     if (running_.load()) return true;
 
@@ -775,6 +780,14 @@ void WasapiEngine::capture_loop() {
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
 
     const AudioSourceMode mode = source_mode_.load();
+    if (mode == AudioSourceMode::InAppMedia) {
+        while (running_.load() && source_mode_.load() == AudioSourceMode::InAppMedia) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
+        return;
+    }
+
     if (mode == AudioSourceMode::TestTone) {
         double phase_l = 0.0;
         double phase_r = 0.0;

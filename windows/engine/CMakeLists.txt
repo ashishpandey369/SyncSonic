@@ -13,6 +13,7 @@ endif()
 add_library(syncsonic_win_static STATIC
     src/wasapi_engine.cpp
     src/network_host.cpp
+    src/media_player.cpp
 )
 target_include_directories(syncsonic_win_static PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -24,6 +25,10 @@ target_link_libraries(syncsonic_win_static PUBLIC
     ws2_32
     winmm
     uuid
+    mfplat
+    mfreadwrite
+    mfuuid
+    propsys
 )
 
 add_library(syncsonic_engine SHARED

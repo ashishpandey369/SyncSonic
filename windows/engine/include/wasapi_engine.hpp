@@ -18,7 +18,8 @@ namespace syncsonic::win {
 
 enum class AudioSourceMode : uint8_t {
     SystemLoopback = 0, // Capture audio playing on selected/default Windows render device
-    TestTone = 1        // Built-in stereo 440Hz/554Hz test tone for verification without music
+    TestTone = 1,       // Built-in stereo 440Hz/554Hz test tone for verification without music
+    InAppMedia = 2      // Decoded PCM pushed directly from SyncSonic's built-in Music/Radio player
 };
 
 struct AudioDeviceInfo {
@@ -65,6 +66,9 @@ public:
 
     // Optional hook called for every 10ms 48kHz stereo frame captured (used by NetworkHost)
     void set_network_audio_callback(AudioFrameCallback cb);
+
+    // Used by built-in MediaPlayer when source mode is InAppMedia
+    void push_in_app_audio(const float* pcm_48k_stereo, uint32_t frame_count);
 
     // Acoustic latency calibration for a single output endpoint using default Windows mic
     CalibrationResult calibrate_endpoint(const std::string& device_id);
