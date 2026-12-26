@@ -1,6 +1,6 @@
 ; SyncSonic Windows Installer Script (Inno Setup 6)
 #define MyAppName "SyncSonic"
-#define MyAppVersion "1.3.2"
+#define MyAppVersion "1.3.3"
 #define MyAppPublisher "SyncSonic"
 #define MyAppURL "https://github.com/ashishpandey369/SyncSonic"
 #define MyAppExeName "SyncSonic.exe"
@@ -28,8 +28,8 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-AppMutex=SyncSonicAppMutex
 CloseApplications=force
+CloseApplicationsFilter=SyncSonic.exe
 RestartApplications=no
 
 [Languages]
@@ -55,3 +55,14 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""SyncSonic Audio Sync"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  // Automatically close any running/tray SyncSonic instance so updates never show a blocking popup.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Result := '';
+end;

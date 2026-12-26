@@ -525,7 +525,7 @@ public partial class MainWindow : Window
             _trayIcon?.Dispose();
             NativeBridge.ss_destroy(_engine);
             App.ReleaseAppMutex();
-            System.Windows.Application.Current.Shutdown();
+            Environment.Exit(0);
         }) { Owner = this };
         dlg.ShowDialog();
     }

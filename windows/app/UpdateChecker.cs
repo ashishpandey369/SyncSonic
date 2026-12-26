@@ -129,14 +129,16 @@ public static class UpdateChecker
             }
         }
 
-        // Wait for this SyncSonic process to fully exit and release SyncSonicAppMutex / file locks,
-        // then run Inno Setup silently so it updates and auto-relaunches SyncSonic via [Run] postinstall.
+        // Wait briefly for this SyncSonic process to exit cleanly, ensure no stray tray instance remains,
+        // then launch Inno Setup with /SILENT /SUPPRESSMSGBOXES so it updates with a clean progress bar
+        // and auto-relaunches SyncSonic via [Run] postinstall.
         int currentPid = Environment.ProcessId;
         var escapedPath = tempPath.Replace("'", "''");
         var psScript =
-            $"Wait-Process -Id {currentPid} -Timeout 20 -ErrorAction SilentlyContinue; " +
-            "Start-Sleep -Milliseconds 600; " +
-            $"Start-Process -FilePath '{escapedPath}' -ArgumentList '/SILENT','/CLOSEAPPLICATIONS','/NORESTART'";
+            $"Wait-Process -Id {currentPid} -Timeout 5 -ErrorAction SilentlyContinue; " +
+            "Get-Process -Name 'SyncSonic' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; " +
+            "Start-Sleep -Milliseconds 500; " +
+            $"Start-Process -FilePath '{escapedPath}' -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/CLOSEAPPLICATIONS','/NORESTART'";
 
         Process.Start(new ProcessStartInfo
         {
