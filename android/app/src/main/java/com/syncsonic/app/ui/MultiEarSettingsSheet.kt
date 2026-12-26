@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.syncsonic.app.BuildConfig
 import com.syncsonic.app.audio.SyncProtocol
 import kotlin.math.roundToInt
 
@@ -33,6 +34,7 @@ fun SettingsAndMultiEarSheet(
     val route by vm.route.collectAsState()
     val cal by vm.calibration.collectAsState()
     val app by vm.appearance.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
 
     var sectionTab by remember { mutableIntStateOf(0) } // 0 = Multi-Ear Streaming, 1 = Appearance & Glass
     var manualIp by remember { mutableStateOf("192.168.1.") }
@@ -240,38 +242,227 @@ fun SettingsAndMultiEarSheet(
 
                 Spacer(Modifier.height(12.dp))
 
-                GlassSettingsCard("Theme & Liquid Glass Performance") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        ThemeMode.entries.forEach { tm ->
-                            FilterChip(
-                                selected = app.themeMode == tm,
-                                onClick = { vm.updateAppearance { it.copy(themeMode = tm) } },
-                                label = { Text(tm.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                // Version & Update Card (moved from Android homepage top bar into Settings)
+                val hasUpd = updateInfo != null
+                GlassSettingsCard("App Version & Updates") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "SyncSonic v${BuildConfig.VERSION_NAME}",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                if (hasUpd) "Update available: ${updateInfo?.latestTag}" else "You are on the latest version",
+                                color = if (hasUpd) Color(0xFFF0883E) else Color(0xFF3FB950),
+                                fontSize = 12.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (hasUpd) Color(0xFF3B2308) else Color(0xFF163826),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (hasUpd) Color(0xFFD29922) else Color(0xFF2EA043),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { vm.openUpdatePrompt() }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (hasUpd) "Update" else "Check",
+                                color = if (hasUpd) Color(0xFFF0883E) else Color(0xFF3FB950),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    SettingsSwitchRow("Liquid Glass", "Real refracting glass on floating nav bar (Android 12+)", app.liquidGlass) {
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                GlassSettingsCard("Appearance") {
+                    Text("Theme", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(6.dp))
+                    SegmentedPillSelector(
+                        options = listOf("System", "Light", "Dark"),
+                        selectedIndex = app.themeMode.ordinal,
+                        onSelected = { idx ->
+                            vm.updateAppearance { it.copy(themeMode = ThemeMode.entries[idx]) }
+                        }
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    val fonts = listOf("Default", "Clean Sans", "Rounded", "Monospace")
+                    SettingsCycleRow(
+                        title = "Font",
+                        subtitle = "Typography weight across player & lists",
+                        value = app.fontStyle
+                    ) {
+                        val next = fonts[(fonts.indexOf(app.fontStyle) + 1) % fonts.size]
+                        vm.updateAppearance { s -> s.copy(fontStyle = next) }
+                    }
+
+                    HorizontalDivider(color = Color(0x18FFFFFF), modifier = Modifier.padding(vertical = 4.dp))
+
+                    SettingsSwitchRow("Reduce animation", "Freezes the main player's gradient instead of drifting", app.reduceAnimation) {
+                        vm.updateAppearance { s -> s.copy(reduceAnimation = it) }
+                    }
+                    SettingsSwitchRow("Reduce dynamic blur", "Swaps frosted glass for solid fills across the app", app.reduceDynamicBlur) {
+                        vm.updateAppearance { s -> s.copy(reduceDynamicBlur = it) }
+                    }
+                    SettingsSwitchRow("Disable blend effects", "Shows player icons, text and dark menus in plain white instead of tinting them with the artwork", app.disableBlendEffects) {
+                        vm.updateAppearance { s -> s.copy(disableBlendEffects = it) }
+                    }
+                    SettingsSwitchRow("Liquid Glass", "Real refracting glass on the floating nav bar. Android 12+ only; uses more GPU.", app.liquidGlass) {
                         vm.updateAppearance { s -> s.copy(liquidGlass = it) }
                     }
                     SettingsSwitchRow("Better Performance for Glass", "Lighter translucent glass for smoother scrolling", app.betterGlassPerf) {
                         vm.updateAppearance { s -> s.copy(betterGlassPerf = it) }
                     }
-                    SettingsSwitchRow("Reduce Dynamic Blur", "Swaps frosted glass for solid dark fills", app.reduceDynamicBlur) {
-                        vm.updateAppearance { s -> s.copy(reduceDynamicBlur = it) }
+                    SettingsSwitchRow("Progressive Blur", "Smooth edge fade blur behind floating bars", app.progressiveBlur) {
+                        vm.updateAppearance { s -> s.copy(progressiveBlur = it) }
                     }
-                    SettingsSwitchRow("Reduce Animation", "Freezes drifting gradients in Now Playing", app.reduceAnimation) {
-                        vm.updateAppearance { s -> s.copy(reduceAnimation = it) }
-                    }
-                    SettingsSwitchRow("Full-Screen Cover Art", "Large artwork sleeve on Now Playing", app.fullScreenCoverArt) {
+
+                    HorizontalDivider(color = Color(0x18FFFFFF), modifier = Modifier.padding(vertical = 4.dp))
+
+                    SettingsSwitchRow("Full-screen cover art", "Runs the cover to the edges of the player instead of a square sleeve", app.fullScreenCoverArt) {
                         vm.updateAppearance { s -> s.copy(fullScreenCoverArt = it) }
                     }
-                    SettingsSwitchRow("Blur Unfocused Lyrics", "Keeps spotlight on the active lyric line", app.blurUnfocusedLyrics) {
+                    SettingsSwitchRow("4:3 cover art", "Use classic 4:3 framing on Now Playing sleeves", app.coverArt43) {
+                        vm.updateAppearance { s -> s.copy(coverArt43 = it) }
+                    }
+                    SettingsSwitchRow("Full-screen album/playlist cover", "Runs album and playlist covers to the edges of the page instead of a framed sleeve", app.fullScreenAlbumCover) {
+                        vm.updateAppearance { s -> s.copy(fullScreenAlbumCover = it) }
+                    }
+                    SettingsSwitchRow("Show total duration", "Shows the song's full length instead of the time remaining", app.showTotalDuration) {
+                        vm.updateAppearance { s -> s.copy(showTotalDuration = it) }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Text("Player theme", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    Text("The cover's own colours carry on below it", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    Spacer(Modifier.height(6.dp))
+                    SegmentedPillSelector(
+                        options = listOf("Default", "Legacy", "Simple"),
+                        selectedIndex = app.playerTheme.ordinal,
+                        onSelected = { idx ->
+                            vm.updateAppearance { it.copy(playerTheme = PlayerThemeMode.entries[idx]) }
+                        }
+                    )
+
+                    HorizontalDivider(color = Color(0x18FFFFFF), modifier = Modifier.padding(vertical = 8.dp))
+
+                    SettingsSwitchRow("Animated cover art", "Plays the looping motion sleeve when available", app.animatedCoverArt) {
+                        vm.updateAppearance { s -> s.copy(animatedCoverArt = it) }
+                    }
+                    SettingsSwitchRow("Disable artist's looping video", "Shows a still photo instead of the looping video on artist pages and Home top picks", app.disableArtistLoopingVideo) {
+                        vm.updateAppearance { s -> s.copy(disableArtistLoopingVideo = it) }
+                    }
+                    SettingsSwitchRow("Play animated cover over cellular", "Allow looping motion sleeves on mobile data", app.animatedCoverCellular) {
+                        vm.updateAppearance { s -> s.copy(animatedCoverCellular = it) }
+                    }
+                    SettingsSwitchRow("Artist signatures", "Shows a stylized artist wordmark when available", app.artistSignatures) {
+                        vm.updateAppearance { s -> s.copy(artistSignatures = it) }
+                    }
+
+                    HorizontalDivider(color = Color(0x18FFFFFF), modifier = Modifier.padding(vertical = 4.dp))
+
+                    SettingsSwitchRow("Hide Lyrics Preview", "Hides the lyrics line on the main player screen", app.hideLyricsPreview) {
+                        vm.updateAppearance { s -> s.copy(hideLyricsPreview = it) }
+                    }
+                    SettingsSwitchRow("Blur unfocused lyrics", "Keeps the spotlight on the current line", app.blurUnfocusedLyrics) {
                         vm.updateAppearance { s -> s.copy(blurUnfocusedLyrics = it) }
+                    }
+
+                    val lyricsOpts = listOf("LRCLIB (Synced)", "LRCLIB + Embedded LRC")
+                    SettingsCycleRow(
+                        title = "Lyrics sources",
+                        subtitle = app.lyricsSources,
+                        value = "Cycle"
+                    ) {
+                        val next = lyricsOpts[(lyricsOpts.indexOf(app.lyricsSources) + 1) % lyricsOpts.size]
+                        vm.updateAppearance { s -> s.copy(lyricsSources = next) }
+                    }
+
+                    val transOpts = listOf("Follows app language", "English", "Hindi", "Spanish", "French", "Japanese", "Korean")
+                    SettingsCycleRow(
+                        title = "Translation language",
+                        subtitle = app.translationLanguage,
+                        value = "Change"
+                    ) {
+                        val next = transOpts[(transOpts.indexOf(app.translationLanguage) + 1) % transOpts.size]
+                        vm.updateAppearance { s -> s.copy(translationLanguage = next) }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SegmentedPillSelector(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelected: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF0E131D), RoundedCornerShape(22.dp))
+            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(22.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(if (selected) Color(0xFF3A4150) else Color.Transparent, RoundedCornerShape(18.dp))
+                    .clickable { onSelected(idx) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    color = if (selected) Color.White else Color(0xFF94A3B8),
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCycleRow(
+    title: String,
+    subtitle: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+        }
+        Text("$value  >", color = Color(0xFF38BDF8), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -286,7 +477,17 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
             Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF22C55E),
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFF334155),
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 

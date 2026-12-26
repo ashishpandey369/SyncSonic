@@ -123,14 +123,29 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         val langsRaw = prefs.getString("preferred_languages", "English,Hindi") ?: "English,Hindi"
         val langs = langsRaw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf("English") }
         val themeStr = prefs.getString("theme_mode", ThemeMode.DARK.name) ?: ThemeMode.DARK.name
+        val pThemeStr = prefs.getString("player_theme", PlayerThemeMode.DEFAULT.name) ?: PlayerThemeMode.DEFAULT.name
         return AppearanceSettings(
             themeMode = runCatching { ThemeMode.valueOf(themeStr) }.getOrDefault(ThemeMode.DARK),
+            fontStyle = prefs.getString("font_style", "Default") ?: "Default",
+            reduceAnimation = prefs.getBoolean("reduce_animation", false),
+            reduceDynamicBlur = prefs.getBoolean("reduce_dynamic_blur", false),
+            disableBlendEffects = prefs.getBoolean("disable_blend_effects", false),
             liquidGlass = prefs.getBoolean("liquid_glass", true),
             betterGlassPerf = prefs.getBoolean("better_glass_perf", false),
-            reduceDynamicBlur = prefs.getBoolean("reduce_dynamic_blur", false),
-            reduceAnimation = prefs.getBoolean("reduce_animation", false),
-            blurUnfocusedLyrics = prefs.getBoolean("blur_unfocused_lyrics", true),
+            progressiveBlur = prefs.getBoolean("progressive_blur", true),
             fullScreenCoverArt = prefs.getBoolean("full_screen_cover_art", true),
+            coverArt43 = prefs.getBoolean("cover_art_43", false),
+            fullScreenAlbumCover = prefs.getBoolean("full_screen_album_cover", false),
+            showTotalDuration = prefs.getBoolean("show_total_duration", false),
+            playerTheme = runCatching { PlayerThemeMode.valueOf(pThemeStr) }.getOrDefault(PlayerThemeMode.DEFAULT),
+            animatedCoverArt = prefs.getBoolean("animated_cover_art", true),
+            disableArtistLoopingVideo = prefs.getBoolean("disable_artist_looping_video", false),
+            animatedCoverCellular = prefs.getBoolean("animated_cover_cellular", false),
+            artistSignatures = prefs.getBoolean("artist_signatures", false),
+            hideLyricsPreview = prefs.getBoolean("hide_lyrics_preview", false),
+            blurUnfocusedLyrics = prefs.getBoolean("blur_unfocused_lyrics", true),
+            lyricsSources = prefs.getString("lyrics_sources", "LRCLIB (Synced)") ?: "LRCLIB (Synced)",
+            translationLanguage = prefs.getString("translation_language", "Follows app language") ?: "Follows app language",
             hasSelectedLanguages = prefs.getBoolean("has_selected_languages", false),
             preferredLanguages = langs
         )
@@ -141,12 +156,26 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         _appearance.value = next
         prefs.edit()
             .putString("theme_mode", next.themeMode.name)
+            .putString("font_style", next.fontStyle)
+            .putBoolean("reduce_animation", next.reduceAnimation)
+            .putBoolean("reduce_dynamic_blur", next.reduceDynamicBlur)
+            .putBoolean("disable_blend_effects", next.disableBlendEffects)
             .putBoolean("liquid_glass", next.liquidGlass)
             .putBoolean("better_glass_perf", next.betterGlassPerf)
-            .putBoolean("reduce_dynamic_blur", next.reduceDynamicBlur)
-            .putBoolean("reduce_animation", next.reduceAnimation)
-            .putBoolean("blur_unfocused_lyrics", next.blurUnfocusedLyrics)
+            .putBoolean("progressive_blur", next.progressiveBlur)
             .putBoolean("full_screen_cover_art", next.fullScreenCoverArt)
+            .putBoolean("cover_art_43", next.coverArt43)
+            .putBoolean("full_screen_album_cover", next.fullScreenAlbumCover)
+            .putBoolean("show_total_duration", next.showTotalDuration)
+            .putString("player_theme", next.playerTheme.name)
+            .putBoolean("animated_cover_art", next.animatedCoverArt)
+            .putBoolean("disable_artist_looping_video", next.disableArtistLoopingVideo)
+            .putBoolean("animated_cover_cellular", next.animatedCoverCellular)
+            .putBoolean("artist_signatures", next.artistSignatures)
+            .putBoolean("hide_lyrics_preview", next.hideLyricsPreview)
+            .putBoolean("blur_unfocused_lyrics", next.blurUnfocusedLyrics)
+            .putString("lyrics_sources", next.lyricsSources)
+            .putString("translation_language", next.translationLanguage)
             .putBoolean("has_selected_languages", next.hasSelectedLanguages)
             .putString("preferred_languages", next.preferredLanguages.joinToString(","))
             .apply()

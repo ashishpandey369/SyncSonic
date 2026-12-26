@@ -4,6 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -12,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,16 +36,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.syncsonic.app.BuildConfig
 import com.syncsonic.app.R
@@ -276,23 +288,7 @@ fun SyncSonicScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val hasUpd = updateInfo != null
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (hasUpd) Color(0xFF3B2308) else Color(0xFF163826))
-                            .border(1.dp, if (hasUpd) Color(0xFFD29922) else Color(0xFF2EA043), RoundedCornerShape(12.dp))
-                            .clickable { vm.openUpdatePrompt() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            if (hasUpd) "Update" else "v${BuildConfig.VERSION_NAME}",
-                            color = if (hasUpd) Color(0xFFF0883E) else Color(0xFF3FB950),
-                            fontSize = 10.5.sp, fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    // Every Ear quick pill -> opens Multi-Ear Settings
+                    // Every Ear quick pill -> opens Multi-Ear Settings (Version indicator lives inside Settings)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
@@ -457,36 +453,137 @@ fun SyncSonicScreen(
                 }
             }
 
-            // Floating Liquid Glass Bottom Nav Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(62.dp)
-                    .then(glassModifier(RoundedCornerShape(30.dp)))
-                    .padding(horizontal = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val navItems = listOf(
+            // Floating Liquid Glass Bottom Nav Bar with draggable magnifying-glass lens pill
+            val navItems = remember {
+                listOf(
                     Triple("Home", Icons.Default.Home, 0),
                     Triple("Explore", Icons.Default.Star, 1),
                     Triple("Radio", Icons.Default.Notifications, 2),
-                    Triple("Library", Icons.Default.List, 3),
+                    Triple("Library", Icons.AutoMirrored.Filled.List, 3),
                     Triple("Search", Icons.Default.Search, 4)
                 )
-                navItems.forEach { (label, icon, idx) ->
-                    val active = selectedTab == idx
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(if (active) Color(0x2838BDF8) else Color.Transparent)
-                            .clickable { selectedTab = idx }
-                            .padding(vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(icon, contentDescription = label, tint = if (active) AccentBlue else TextMuted, modifier = Modifier.size(20.dp))
-                        Text(label, color = if (active) Color.White else TextMuted, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+            }
+            var barWidthPx by remember { mutableIntStateOf(1) }
+            var dragging by remember { mutableStateOf(false) }
+            var dragFraction by remember { mutableFloatStateOf(selectedTab.toFloat()) }
+            val targetFraction = if (dragging) dragFraction else selectedTab.toFloat()
+            val animatedIndex by animateFloatAsState(
+                targetValue = targetFraction,
+                animationSpec = spring(
+                    dampingRatio = if (dragging) Spring.DampingRatioNoBouncy else Spring.DampingRatioMediumBouncy,
+                    stiffness = if (dragging) Spring.StiffnessHigh else Spring.StiffnessMediumLow
+                ),
+                label = "navLensPos"
+            )
+            val lensScale by animateFloatAsState(
+                targetValue = if (dragging) 1.14f else 1.0f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                label = "navLensScale"
+            )
+            val density = LocalDensity.current
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .then(glassModifier(RoundedCornerShape(32.dp)))
+                    .padding(horizontal = 6.dp)
+                    .onSizeChanged { barWidthPx = it.width.coerceAtLeast(1) }
+                    .pointerInput(navItems.size) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                val frac = (offset.x / barWidthPx.toFloat()) * navItems.size - 0.5f
+                                dragFraction = frac.coerceIn(0f, (navItems.size - 1).toFloat())
+                                selectedTab = dragFraction.roundToInt().coerceIn(0, navItems.lastIndex)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                selectedTab = dragFraction.roundToInt().coerceIn(0, navItems.lastIndex)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val frac = (change.position.x / barWidthPx.toFloat()) * navItems.size - 0.5f
+                                dragFraction = frac.coerceIn(0f, (navItems.size - 1).toFloat())
+                                val nextTab = dragFraction.roundToInt().coerceIn(0, navItems.lastIndex)
+                                if (nextTab != selectedTab) selectedTab = nextTab
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val itemWidthPx = barWidthPx.toFloat() / navItems.size.toFloat()
+                val itemWidthDp = with(density) { itemWidthPx.toDp() }
+                // Draggable / spring-animated Liquid Glass Magnifying Lens
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(x = (animatedIndex * itemWidthPx).roundToInt(), y = 0)
+                        }
+                        .width(itemWidthDp)
+                        .height(52.dp)
+                        .graphicsLayer {
+                            scaleX = lensScale
+                            scaleY = lensScale
+                        }
+                        .padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(if (dragging) 0x55FFFFFF else 0x30FFFFFF),
+                                    Color(if (dragging) 0x3338BDF8 else 0x2238BDF8),
+                                    Color(if (dragging) 0x44FFFFFF else 0x18FFFFFF)
+                                )
+                            )
+                        )
+                        .border(
+                            width = if (dragging) 1.5.dp else 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(Color(0xBBFFFFFF), Color(0x5538BDF8), Color(0x66FFFFFF))
+                            ),
+                            shape = RoundedCornerShape(26.dp)
+                        )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    navItems.forEach { (label, icon, idx) ->
+                        val dist = kotlin.math.abs(animatedIndex - idx).coerceIn(0f, 1f)
+                        val magnify = 1f + (1f - dist) * (if (dragging) 0.22f else 0.08f)
+                        val active = selectedTab == idx
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(26.dp))
+                                .clickable { selectedTab = idx }
+                                .graphicsLayer {
+                                    scaleX = magnify
+                                    scaleY = magnify
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                icon,
+                                contentDescription = label,
+                                tint = if (active || dist < 0.45f) Color.White else TextMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                label,
+                                color = if (active || dist < 0.45f) Color.White else TextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
                     }
                 }
             }
