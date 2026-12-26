@@ -29,6 +29,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Width = Math.Min(980, SystemParameters.WorkArea.Width * 0.92);
+        Height = Math.Min(640, SystemParameters.WorkArea.Height * 0.90);
+
         _engine = NativeBridge.ss_create();
         _settings = SettingsStore.Load();
 
@@ -48,6 +51,8 @@ public partial class MainWindow : Window
         _uiTimer.Tick += UiTimer_Tick;
         _uiTimer.Start();
 
+        Loaded += async (_, _) => await CheckForUpdatesOnStartupAsync();
+
         Closing += (_, e) =>
         {
             if (!_reallyExiting && _settings.MinimizeToTray && _trayIcon != null)
@@ -62,6 +67,22 @@ public partial class MainWindow : Window
             _trayIcon?.Dispose();
             NativeBridge.ss_destroy(_engine);
         };
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        var update = await UpdateChecker.CheckForUpdateAsync();
+        if (update == null || !IsVisible) return;
+
+        var dlg = new UpdateDialog(update, () =>
+        {
+            _reallyExiting = true;
+            Close();
+        })
+        {
+            Owner = this
+        };
+        dlg.ShowDialog();
     }
 
     private void SetupTrayIcon()

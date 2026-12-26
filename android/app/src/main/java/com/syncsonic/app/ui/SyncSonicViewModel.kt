@@ -11,6 +11,7 @@ import android.media.MediaRecorder
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.syncsonic.app.audio.AppUpdateInfo
 import com.syncsonic.app.audio.DeviceInfoHelper
 import com.syncsonic.app.audio.HostCaptureService
 import com.syncsonic.app.audio.HostState
@@ -19,6 +20,7 @@ import com.syncsonic.app.audio.OutputRouteSummary
 import com.syncsonic.app.audio.ReceiverService
 import com.syncsonic.app.audio.ReceiverState
 import com.syncsonic.app.audio.SyncProtocol
+import com.syncsonic.app.audio.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,11 +56,21 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private val _calibration = MutableStateFlow(CalibrationUiState())
     val calibration: StateFlow<CalibrationUiState> = _calibration.asStateFlow()
 
+    private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
+
     init {
         val intent = Intent(app, ReceiverService::class.java).apply {
             action = ReceiverService.ACTION_START_DISCOVERY
         }
         app.startService(intent)
+        viewModelScope.launch(Dispatchers.IO) {
+            _updateInfo.value = UpdateChecker.checkForUpdate(getApplication())
+        }
+    }
+
+    fun dismissUpdatePrompt() {
+        _updateInfo.value = null
     }
 
     fun refreshOutputRoute() {

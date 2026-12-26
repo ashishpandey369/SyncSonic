@@ -48,6 +48,7 @@ fun SyncSonicScreen(
     val prof by vm.profile.collectAsState()
     val route by vm.route.collectAsState()
     val cal by vm.calibration.collectAsState()
+    val updateInfo by vm.updateInfo.collectAsState()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -60,6 +61,56 @@ fun SyncSonicScreen(
     var hostPin by remember { mutableStateOf("") }
 
     val windowsReleaseUrl = "https://github.com/ashishpandey369/SyncSonic/releases"
+
+    updateInfo?.let { upd ->
+        AlertDialog(
+            onDismissRequest = { vm.dismissUpdatePrompt() },
+            containerColor = CardDark,
+            title = {
+                Text(
+                    if (upd.isFromPlayStore) "Play Store Update Available" else "Update Available (${upd.latestTag})",
+                    color = AccentBlue,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    if (upd.isFromPlayStore) {
+                        "A newer version of SyncSonic (${upd.latestTag}) is available on Google Play Store."
+                    } else {
+                        "A newer version of SyncSonic (${upd.latestTag}) is available on GitHub."
+                    },
+                    color = TextPrimary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.dismissUpdatePrompt()
+                        val targetUri = if (upd.isFromPlayStore) {
+                            Uri.parse("market://details?id=${context.packageName}")
+                        } else {
+                            Uri.parse(upd.downloadUrl)
+                        }
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, targetUri))
+                        }.onFailure {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen)
+                ) {
+                    Text(if (upd.isFromPlayStore) "Update on Play Store" else "Update")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { vm.dismissUpdatePrompt() }) {
+                    Text("Later", color = TextMuted)
+                }
+            }
+        )
+    }
 
     if (showGuideDialog) {
         ConnectivityGuideDialog(

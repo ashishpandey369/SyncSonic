@@ -41,19 +41,12 @@ jobs:
           $certPath = "$env:RUNNER_TEMP\syncsonic_cert.pfx"
           [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1 -ExpandProperty FullName
-          & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\win-compressed\SyncSonic.exe"
           & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\installer\SyncSonic-Setup.exe"
           Remove-Item $certPath -Force
-      - name: Stage Windows Release Files
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force -Path dist/release | Out-Null
-          Copy-Item dist/installer/SyncSonic-Setup.exe dist/release/SyncSonic-Setup.exe -Force
-          Copy-Item dist/win-compressed/SyncSonic.exe dist/release/SyncSonic.exe -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: SyncSonic-Windows-x64
-          path: dist/release/
+          name: SyncSonic-Windows-Installer
+          path: dist/installer/SyncSonic-Setup.exe
 
   android:
     runs-on: ubuntu-latest
@@ -75,14 +68,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - name: Test & Build Debug APK
+      - name: Test & Build Android APK
         run: |
           cd android
           gradle testDebugUnitTest assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/SyncSonic-Android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: SyncSonic-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/SyncSonic-Android.apk
 
   release:
     needs: [ windows, android ]
@@ -99,6 +93,5 @@ jobs:
         with:
           fail_on_unmatched_files: true
           files: |
-            artifacts/SyncSonic-Windows-x64/SyncSonic-Setup.exe
-            artifacts/SyncSonic-Windows-x64/SyncSonic.exe
-            artifacts/SyncSonic-Android-APK/app-debug.apk
+            artifacts/SyncSonic-Windows-Installer/SyncSonic-Setup.exe
+            artifacts/SyncSonic-Android-APK/SyncSonic-Android.apk

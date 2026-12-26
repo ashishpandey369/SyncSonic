@@ -1,7 +1,9 @@
 package com.syncsonic.app
 
 import com.syncsonic.app.audio.SyncProtocol
+import com.syncsonic.app.audio.UpdateChecker
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +46,13 @@ class SyncProtocolTest {
         assertEquals(100L, parsed.t1)
         assertEquals(200L, parsed.t2)
         assertEquals(250L, parsed.t3)
+    }
+
+    @Test
+    fun updateVersionComparison() {
+        assertTrue(UpdateChecker.isNewerVersion("1.2.0", "v1.2.1"))
+        assertTrue(UpdateChecker.isNewerVersion("1.2.0", "v2.0.0"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.0", "v1.2.0"))
+        assertFalse(UpdateChecker.isNewerVersion("1.2.0", "v1.1.2"))
     }
 }
