@@ -56,6 +56,8 @@ private:
     std::vector<float> delay_buf_;
     size_t delay_write_pos_ = 0;
     size_t delay_samples_ = 0;
+    float smoothed_gain_ = 1.0f;
+    float gain_smooth_coeff_ = 0.002f;
 };
 
 } // namespace syncsonic

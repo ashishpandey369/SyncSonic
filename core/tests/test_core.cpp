@@ -91,7 +91,41 @@ static void test_dsp_delay_mono_eq() {
     // Frame 480 should have equal L and R because of mono downmix
     assert(std::fabs(out[480 * 2]) > 0.1f);
     assert(std::fabs(out[480 * 2] - out[480 * 2 + 1]) < 1e-5f);
-    std::cout << "[PASS] test_dsp_delay_mono_eq\n";
+
+    // Verify 200ms and 500ms exact delay accuracy + smooth volume ramping
+    for (float test_ms : {200.0f, 500.0f}) {
+        ListenerDsp dsp2(48000, 2);
+        ListenerProfile p2;
+        p2.delay_ms = test_ms;
+        p2.volume = 1.0f;
+        dsp2.update_profile(p2);
+
+        const uint32_t expected_frame = static_cast<uint32_t>(std::llround((test_ms / 1000.0f) * 48000.0f));
+        const uint32_t total_frames = expected_frame + 100;
+        std::vector<float> imp_in(total_frames * 2, 0.0f);
+        std::vector<float> imp_out(total_frames * 2, 0.0f);
+        imp_in[0] = 0.75f;
+        imp_in[1] = 0.75f;
+        dsp2.process(imp_in.data(), imp_out.data(), total_frames);
+
+        for (uint32_t f = 0; f < expected_frame; ++f) {
+            assert(std::fabs(imp_out[f * 2]) < 1e-6f);
+        }
+        assert(std::fabs(imp_out[expected_frame * 2]) > 0.5f);
+    }
+
+    // Verify smooth gain ramping (no instantaneous step jump when volume changes 1.0 -> 0.0)
+    ListenerDsp dsp_ramp(48000, 2);
+    ListenerProfile p_ramp;
+    p_ramp.volume = 0.0f;
+    dsp_ramp.update_profile(p_ramp);
+    std::vector<float> ones(480 * 2, 0.5f);
+    std::vector<float> ramp_out(480 * 2, 0.0f);
+    dsp_ramp.process(ones.data(), ramp_out.data(), 480);
+    // Early samples glide down rather than dropping to 0 instantly, tail is near 0
+    assert(ramp_out[0] > 0.4f);
+    assert(std::fabs(ramp_out[(480 - 1) * 2]) < 0.25f);
+    std::cout << "[PASS] test_dsp_delay_mono_eq (0/10/200/500ms delay + smooth gain ramp verified)\n";
 }
 
 static void test_acoustic_calibrator() {

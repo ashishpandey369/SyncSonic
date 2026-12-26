@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private readonly IntPtr _engine;
     private readonly DispatcherTimer _uiTimer;
+    private readonly DispatcherTimer _saveTimer;
     private readonly AppSettings _settings;
     private WinForms.NotifyIcon? _trayIcon;
     private UpdateReleaseInfo? _availableUpdate;
@@ -51,6 +52,13 @@ public partial class MainWindow : Window
         _uiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         _uiTimer.Tick += UiTimer_Tick;
         _uiTimer.Start();
+
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _saveTimer.Tick += (_, _) =>
+        {
+            _saveTimer.Stop();
+            SaveCurrentSettings();
+        };
 
         Loaded += async (_, _) => await CheckForUpdatesOnStartupAsync();
 
@@ -108,7 +116,11 @@ public partial class MainWindow : Window
         var dlg = new UpdateDialog(info, () =>
         {
             _reallyExiting = true;
-            Close();
+            SaveCurrentSettings();
+            _uiTimer.Stop();
+            _trayIcon?.Dispose();
+            NativeBridge.ss_destroy(_engine);
+            System.Windows.Application.Current.Shutdown();
         })
         {
             Owner = this
@@ -404,13 +416,19 @@ public partial class MainWindow : Window
             : Color.FromRgb(0x21, 0x26, 0x2D));
     }
 
+    private void ScheduleSettingsSave()
+    {
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
     private void EndpointToggle_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents || sender is not System.Windows.Controls.CheckBox cb || cb.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
         NativeBridge.ss_set_output_enabled(_engine, vm.Id, vm.Enabled ? 1 : 0);
-        SaveCurrentSettings();
+        ScheduleSettingsSave();
     }
 
     private void ProfileControl_Changed(object sender, RoutedEventArgs e)
@@ -418,7 +436,7 @@ public partial class MainWindow : Window
         if (_suppressEvents || sender is not FrameworkElement fe || fe.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
-        SaveCurrentSettings();
+        ScheduleSettingsSave();
     }
 
     private void EqCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -426,7 +444,7 @@ public partial class MainWindow : Window
         if (_suppressEvents || sender is not System.Windows.Controls.ComboBox cb || cb.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
-        SaveCurrentSettings();
+        ScheduleSettingsSave();
     }
 
     private async void CalibrateEndpoint_Click(object sender, RoutedEventArgs e)

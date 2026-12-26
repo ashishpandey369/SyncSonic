@@ -6,6 +6,41 @@
         Width="440" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner"
         Background="#161B22" Foreground="#E6EDF3">
+    <Window.Resources>
+        <Style TargetType="Button" x:Key="DarkDlgBtn">
+            <Setter Property="Foreground" Value="#E6EDF3"/>
+            <Setter Property="Background" Value="#21262D"/>
+            <Setter Property="BorderBrush" Value="#30363D"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="16,8"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.75"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -15,26 +50,25 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
-            <Image Source="Assets/logo.png" Width="36" Height="36" Margin="0,0,12,0"/>
+            <Image Source="Assets/logo.png" Width="38" Height="38" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="HighQuality"/>
             <StackPanel>
                 <TextBlock x:Name="TitleTxt" Text="Update Available" FontSize="17" FontWeight="Bold" Foreground="#58A6FF"/>
                 <TextBlock x:Name="SubtitleTxt" Text="A new version of SyncSonic is ready on GitHub." FontSize="12" Foreground="#8B949E"/>
             </StackPanel>
         </StackPanel>
 
-        <TextBlock x:Name="StatusTxt" Grid.Row="1" Text="Click Update to download and install the latest version automatically."
+        <TextBlock x:Name="StatusTxt" Grid.Row="1" Text="Click Update to download and auto-install the latest version."
                    TextWrapping="Wrap" FontSize="12.5" Foreground="#E6EDF3" Margin="0,0,0,12"/>
 
         <ProgressBar x:Name="DownloadBar" Grid.Row="2" Height="8" Minimum="0" Maximum="100"
-                     Visibility="Collapsed" Foreground="#238636" Background="#0D1117" Margin="0,0,0,14"/>
+                     Visibility="Collapsed" Foreground="#2EA043" Background="#0D1117" Margin="0,0,0,14"/>
 
         <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="LaterBtn" Content="Later" Padding="16,7" Margin="0,0,10,0"
-                    Background="#21262D" Foreground="#E6EDF3" BorderBrush="#30363D" BorderThickness="1"
-                    Cursor="Hand" Click="LaterBtn_Click"/>
-            <Button x:Name="UpdateBtn" Content="Update" Padding="18,7"
-                    Background="#238636" Foreground="#FFFFFF" FontWeight="SemiBold" BorderThickness="0"
-                    Cursor="Hand" Click="UpdateBtn_Click"/>
+            <Button x:Name="LaterBtn" Content="Later" Style="{StaticResource DarkDlgBtn}"
+                    Margin="0,0,10,0" Click="LaterBtn_Click"/>
+            <Button x:Name="UpdateBtn" Content="Update Now" Style="{StaticResource DarkDlgBtn}"
+                    Background="#238636" BorderBrush="#2EA043" Foreground="#FFFFFF"
+                    Click="UpdateBtn_Click"/>
         </StackPanel>
     </Grid>
 </Window>

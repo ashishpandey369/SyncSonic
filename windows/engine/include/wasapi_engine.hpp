@@ -135,9 +135,17 @@ private:
     void device_watcher_loop();
 
     // Preserved Windows endpoint volume/mute for Direct Source device when controlled by SyncSonic
+    std::mutex passthrough_mtx_;
     bool passthrough_vol_saved_{false};
     float saved_passthrough_vol_{1.0f};
     bool saved_passthrough_muted_{false};
+    std::atomic<bool> passthrough_dirty_{false};
+    std::string passthrough_target_id_;
+    float passthrough_target_vol_{1.0f};
+    bool passthrough_target_mute_{false};
+    std::atomic<bool> passthrough_worker_running_{false};
+    std::thread passthrough_worker_thread_;
+    void passthrough_volume_loop();
     void apply_passthrough_volume(const std::string& device_id, const ListenerProfile& profile);
     void restore_passthrough_volume();
 };

@@ -101,6 +101,9 @@ void ListenerDsp::configure(uint32_t sample_rate, uint16_t channels) {
     low_shelf_.reset();
     mid_peak_.reset();
     high_shelf_.reset();
+    // ~12 ms exponential smoothing time constant for click-free, lag-free volume changes
+    gain_smooth_coeff_ = 1.0f - std::exp(-1.0f / (0.012f * static_cast<float>(sample_rate_)));
+    smoothed_gain_ = profile_.muted ? 0.0f : std::clamp(profile_.volume, 0.0f, 2.0f);
     update_profile(profile_);
 }
 
@@ -125,10 +128,12 @@ float ListenerDsp::process(const float* in, float* out, uint32_t frame_count) {
     if (!in || !out || frame_count == 0) return 0.0f;
 
     const size_t total_delay_frames = delay_buf_.size() / channels_;
-    const float gain = profile_.muted ? 0.0f : std::clamp(profile_.volume, 0.0f, 2.0f);
+    const float target_gain = profile_.muted ? 0.0f : std::clamp(profile_.volume, 0.0f, 2.0f);
     float peak = 0.0f;
 
     for (uint32_t f = 0; f < frame_count; ++f) {
+        smoothed_gain_ += (target_gain - smoothed_gain_) * gain_smooth_coeff_;
+
         // Write current frame into circular delay buffer
         for (uint16_t ch = 0; ch < channels_; ++ch) {
             delay_buf_[delay_write_pos_ * channels_ + ch] = in[static_cast<size_t>(f) * channels_ + ch];
@@ -145,14 +150,14 @@ float ListenerDsp::process(const float* in, float* out, uint32_t frame_count) {
             s1 = m;
         }
 
-        // 3-band EQ + gain + soft limiter
+        // 3-band EQ + smooth gain + soft limiter
         float samples[2] = {s0, s1};
         for (uint16_t ch = 0; ch < channels_; ++ch) {
             float x = samples[ch];
             x = low_shelf_.process(x, ch);
             x = mid_peak_.process(x, ch);
             x = high_shelf_.process(x, ch);
-            x = soft_limit(x * gain);
+            x = soft_limit(x * smoothed_gain_);
             out[static_cast<size_t>(f) * channels_ + ch] = x;
             peak = std::max(peak, std::fabs(x));
         }

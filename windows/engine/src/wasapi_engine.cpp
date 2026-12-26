@@ -325,12 +325,16 @@ WasapiEngine::WasapiEngine()
     dispatch_mic_buf_.reserve(kDefaultFrameSamples * 2);
     watcher_running_.store(true);
     watcher_thread_ = std::thread(&WasapiEngine::device_watcher_loop, this);
+    passthrough_worker_running_.store(true);
+    passthrough_worker_thread_ = std::thread(&WasapiEngine::passthrough_volume_loop, this);
 }
 
 WasapiEngine::~WasapiEngine() {
     stop();
     watcher_running_.store(false);
+    passthrough_worker_running_.store(false);
     if (watcher_thread_.joinable()) watcher_thread_.join();
+    if (passthrough_worker_thread_.joinable()) passthrough_worker_thread_.join();
 }
 
 void WasapiEngine::device_watcher_loop() {
@@ -522,23 +526,64 @@ bool WasapiEngine::update_listener_profile(const std::string& device_id, const L
 }
 
 void WasapiEngine::apply_passthrough_volume(const std::string& device_id, const ListenerProfile& profile) {
+    {
+        std::lock_guard<std::mutex> plk(passthrough_mtx_);
+        passthrough_target_id_ = device_id;
+        passthrough_target_vol_ = std::clamp(profile.volume, 0.0f, 1.0f);
+        passthrough_target_mute_ = profile.muted || (profile.volume <= 0.005f);
+    }
+    passthrough_dirty_.store(true);
+}
+
+void WasapiEngine::passthrough_volume_loop() {
     ComScope com;
     IMMDeviceEnumerator* enumerator = nullptr;
-    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
-                                reinterpret_cast<void**>(&enumerator))) || !enumerator) {
-        return;
-    }
-    IMMDevice* dev = open_device_by_id(enumerator, device_id, eRender);
-    if (dev) {
-        if (!passthrough_vol_saved_) {
-            passthrough_vol_saved_ = read_endpoint_volume(dev, saved_passthrough_vol_, saved_passthrough_muted_);
+    CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                     reinterpret_cast<void**>(&enumerator));
+
+    std::string cached_dev_id;
+    IMMDevice* cached_dev = nullptr;
+    IAudioEndpointVolumeMin* cached_ep_vol = nullptr;
+
+    while (passthrough_worker_running_.load()) {
+        if (!passthrough_dirty_.exchange(false)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            continue;
         }
-        const bool should_mute = profile.muted || (profile.volume <= 0.005f);
-        // Scale 0..1 slider cleanly against saved hardware baseline (or direct 0..100%)
-        const float target_vol = std::clamp(profile.volume, 0.0f, 1.0f);
-        write_endpoint_volume(dev, target_vol, should_mute);
-        safe_release(dev);
+
+        std::string target_id;
+        float target_vol = 1.0f;
+        bool target_mute = false;
+        {
+            std::lock_guard<std::mutex> plk(passthrough_mtx_);
+            target_id = passthrough_target_id_;
+            target_vol = passthrough_target_vol_;
+            target_mute = passthrough_target_mute_;
+        }
+
+        if (!enumerator || target_id.empty()) continue;
+
+        if (cached_dev_id != target_id || !cached_ep_vol) {
+            if (cached_ep_vol) { cached_ep_vol->lpVtbl->Release(cached_ep_vol); cached_ep_vol = nullptr; }
+            safe_release(cached_dev);
+            cached_dev = open_device_by_id(enumerator, target_id, eRender);
+            if (cached_dev && SUCCEEDED(cached_dev->Activate(kIidIAudioEndpointVolume, CLSCTX_ALL, nullptr,
+                                                             reinterpret_cast<void**>(&cached_ep_vol))) && cached_ep_vol) {
+                cached_dev_id = target_id;
+                if (!passthrough_vol_saved_) {
+                    passthrough_vol_saved_ = read_endpoint_volume(cached_dev, saved_passthrough_vol_, saved_passthrough_muted_);
+                }
+            }
+        }
+
+        if (cached_ep_vol) {
+            cached_ep_vol->lpVtbl->SetMute(cached_ep_vol, target_mute ? TRUE : FALSE, nullptr);
+            cached_ep_vol->lpVtbl->SetMasterVolumeLevelScalar(cached_ep_vol, target_vol, nullptr);
+        }
     }
+
+    if (cached_ep_vol) cached_ep_vol->lpVtbl->Release(cached_ep_vol);
+    safe_release(cached_dev);
     safe_release(enumerator);
 }
 
@@ -929,7 +974,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
         ensure_endpoint_unmuted(dev);
         if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
             if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
-                constexpr REFERENCE_TIME hns_buf = 600000; // 60ms buffer handles Bluetooth A2DP jitter
+                constexpr REFERENCE_TIME hns_buf = 300000; // 30ms buffer for responsive real-time volume/EQ + BT stability
                 if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, hns_buf, 0, mix_fmt, nullptr))) {
                     if (SUCCEEDED(client->GetBufferSize(&buffer_frames)) &&
                         SUCCEEDED(client->GetService(kIidIAudioRenderClient, reinterpret_cast<void**>(&render_client))) &&
@@ -970,7 +1015,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
 
         const UINT32 avail_dst_frames = (buffer_frames > padding) ? (buffer_frames - padding) : 0;
         if (avail_dst_frames == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
             continue;
         }
 
@@ -982,7 +1027,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
 
         const size_t avail_ring_frames = worker->ring->available_read() / 2;
         if (avail_ring_frames == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
             continue;
         }
 
@@ -1014,7 +1059,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
         }
 
         worker->frames_written.fetch_add(write_dst_frames);
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
     if (client) client->Stop();

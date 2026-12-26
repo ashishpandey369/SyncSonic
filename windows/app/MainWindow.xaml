@@ -7,29 +7,75 @@
         Background="#0D1117" Foreground="#E6EDF3"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
-        <Style TargetType="Button" x:Key="PrimaryBtn">
-            <Setter Property="Background" Value="#238636"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
+        <Style TargetType="Button" x:Key="BaseDarkBtn">
+            <Setter Property="Foreground" Value="#E6EDF3"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="14,7"/>
-            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.74"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
-        <Style TargetType="Button" x:Key="SecondaryBtn">
+        <Style TargetType="Button" x:Key="PrimaryBtn" BasedOn="{StaticResource BaseDarkBtn}">
+            <Setter Property="Background" Value="#238636"/>
+            <Setter Property="BorderBrush" Value="#2EA043"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Foreground" Value="#FFFFFF"/>
+            <Setter Property="Padding" Value="14,7"/>
+        </Style>
+        <Style TargetType="Button" x:Key="SecondaryBtn" BasedOn="{StaticResource BaseDarkBtn}">
             <Setter Property="Background" Value="#21262D"/>
             <Setter Property="Foreground" Value="#E6EDF3"/>
             <Setter Property="BorderBrush" Value="#30363D"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="10,6"/>
-            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontWeight" Value="Normal"/>
         </Style>
-        <Style TargetType="Button" x:Key="AccentBtn">
+        <Style TargetType="Button" x:Key="AccentBtn" BasedOn="{StaticResource BaseDarkBtn}">
             <Setter Property="Background" Value="#1F6FEB"/>
+            <Setter Property="BorderBrush" Value="#388BFD"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Padding" Value="12,6"/>
-            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        <Style TargetType="Button" x:Key="PillBtn">
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="12" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.86"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style TargetType="ComboBox">
             <Setter Property="Foreground" Value="#0D1117"/>
@@ -72,7 +118,7 @@
             </StackPanel>
 
             <WrapPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <Button x:Name="VersionBadgeBtn" Margin="0,2,8,2" Padding="10,4" Cursor="Hand"
+                <Button x:Name="VersionBadgeBtn" Style="{StaticResource PillBtn}" Margin="0,2,8,2" Padding="10,4"
                         Background="#163826" BorderBrush="#2EA043" BorderThickness="1" Click="VersionBadgeBtn_Click"
                         ToolTip="Click to check for updates or install available update">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

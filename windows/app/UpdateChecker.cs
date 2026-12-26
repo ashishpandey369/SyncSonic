@@ -129,7 +129,16 @@ public static class UpdateChecker
             }
         }
 
-        Process.Start(new ProcessStartInfo(tempPath) { UseShellExecute = true });
+        // Delay 1s so SyncSonic.exe exits completely before Inno Setup replaces the binary,
+        // then run silent installer which auto-relaunches SyncSonic via [Run] postinstall.
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/c timeout /t 1 /nobreak >nul & \"{tempPath}\" /SILENT /CLOSEAPPLICATIONS /NORESTART",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        });
         return true;
     }
 }
