@@ -44,12 +44,16 @@ jobs:
           & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\win-compressed\SyncSonic.exe"
           & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\installer\SyncSonic-Setup.exe"
           Remove-Item $certPath -Force
+      - name: Stage Windows Release Files
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/release | Out-Null
+          Copy-Item dist/installer/SyncSonic-Setup.exe dist/release/SyncSonic-Setup.exe -Force
+          Copy-Item dist/win-compressed/SyncSonic.exe dist/release/SyncSonic.exe -Force
       - uses: actions/upload-artifact@v4
         with:
           name: SyncSonic-Windows-x64
-          path: |
-            dist/installer/SyncSonic-Setup.exe
-            dist/win-compressed/SyncSonic.exe
+          path: dist/release/
 
   android:
     runs-on: ubuntu-latest
@@ -93,6 +97,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
             artifacts/SyncSonic-Windows-x64/SyncSonic-Setup.exe
             artifacts/SyncSonic-Windows-x64/SyncSonic.exe
