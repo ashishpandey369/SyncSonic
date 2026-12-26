@@ -82,6 +82,7 @@ SYNCSONIC_API int32_t ss_start_engine(SyncSonicHandle h);
 SYNCSONIC_API void ss_stop_engine(SyncSonicHandle h);
 SYNCSONIC_API int32_t ss_is_engine_running(SyncSonicHandle h);
 SYNCSONIC_API float ss_get_capture_peak(SyncSonicHandle h);
+SYNCSONIC_API int32_t ss_poll_devices_changed(SyncSonicHandle h);
 SYNCSONIC_API int32_t ss_get_output_stats(SyncSonicHandle h, SSEndpointStats* out_arr, int32_t max_count);
 
 SYNCSONIC_API int32_t ss_calibrate_endpoint(SyncSonicHandle h, const char* device_id, SSCalibrationResult* out_result);

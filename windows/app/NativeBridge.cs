@@ -107,6 +107,9 @@ public static class NativeBridge
     public static extern float ss_get_capture_peak(IntPtr handle);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int ss_poll_devices_changed(IntPtr handle);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     public static extern int ss_get_output_stats(IntPtr handle, [Out] SSEndpointStats[] out_arr, int max_count);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]

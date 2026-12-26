@@ -114,6 +114,11 @@ float ss_get_capture_peak(SyncSonicHandle h) {
     return static_cast<SyncSonicInstance*>(h)->wasapi.capture_peak_level();
 }
 
+int32_t ss_poll_devices_changed(SyncSonicHandle h) {
+    if (!h) return 0;
+    return static_cast<SyncSonicInstance*>(h)->wasapi.poll_devices_changed() ? 1 : 0;
+}
+
 int32_t ss_get_output_stats(SyncSonicHandle h, SSEndpointStats* out_arr, int32_t max_count) {
     if (!h || !out_arr || max_count <= 0) return 0;
     auto list = static_cast<SyncSonicInstance*>(h)->wasapi.get_output_stats();

@@ -26,6 +26,53 @@ const IID kIidIAudioRenderClient = {0xF294ACFC, 0x3146, 0x4483, {0xA7, 0xBF, 0xA
 const PROPERTYKEY kPkeyDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
 const PROPERTYKEY kPkeyDeviceEnumeratorName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 24};
 const GUID kSubFormatIeeeFloat = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+const IID kIidIMMNotificationClient = {0x7991EEC9, 0x7E89, 0x4D85, {0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0}};
+
+class DeviceNotificationClient final : public IMMNotificationClient {
+public:
+    explicit DeviceNotificationClient(WasapiEngine* owner) : owner_(owner) {}
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_count_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --ref_count_;
+        if (r == 0) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == kIidIMMNotificationClient) {
+            *ppv = static_cast<IMMNotificationClient*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+        if (owner_) owner_->mark_devices_dirty();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {
+        if (owner_) owner_->mark_devices_dirty();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+        if (owner_) owner_->mark_devices_dirty();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override {
+        if (owner_) owner_->mark_devices_dirty();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+        return S_OK;
+    }
+
+private:
+    std::atomic<ULONG> ref_count_{1};
+    WasapiEngine* owner_ = nullptr;
+};
 
 struct ComScope {
     HRESULT hr = E_FAIL;
@@ -207,10 +254,36 @@ IMMDevice* open_device_by_id(IMMDeviceEnumerator* enumerator, const std::string&
 } // namespace
 
 WasapiEngine::WasapiEngine()
-    : whisper_ring_(std::make_unique<SpscRingBuffer<float>>(kDefaultSampleRate)) {}
+    : whisper_ring_(std::make_unique<SpscRingBuffer<float>>(kDefaultSampleRate)) {
+    dispatch_mix_buf_.reserve(kDefaultFrameSamples * 4);
+    dispatch_mic_buf_.reserve(kDefaultFrameSamples * 2);
+    watcher_running_.store(true);
+    watcher_thread_ = std::thread(&WasapiEngine::device_watcher_loop, this);
+}
 
 WasapiEngine::~WasapiEngine() {
     stop();
+    watcher_running_.store(false);
+    if (watcher_thread_.joinable()) watcher_thread_.join();
+}
+
+void WasapiEngine::device_watcher_loop() {
+    ComScope com;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    DeviceNotificationClient* client = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                   reinterpret_cast<void**>(&enumerator))) && enumerator) {
+        client = new DeviceNotificationClient(this);
+        enumerator->RegisterEndpointNotificationCallback(client);
+    }
+    while (watcher_running_.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    if (enumerator && client) {
+        enumerator->UnregisterEndpointNotificationCallback(client);
+    }
+    safe_release(client);
+    safe_release(enumerator);
 }
 
 std::vector<AudioDeviceInfo> WasapiEngine::list_devices(bool capture_devices) const {
@@ -468,17 +541,18 @@ void WasapiEngine::stop() {
 void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t frame_count) {
     if (!pcm_48k_stereo || frame_count == 0) return;
 
-    std::vector<float> mixed(pcm_48k_stereo, pcm_48k_stereo + static_cast<size_t>(frame_count) * 2);
+    const size_t total_samples = static_cast<size_t>(frame_count) * 2;
+    dispatch_mix_buf_.assign(pcm_48k_stereo, pcm_48k_stereo + total_samples);
 
     // Mix Whisper Mic if active and audio available
     if (whisper_active_.load() && whisper_ring_->available_read() >= frame_count) {
-        std::vector<float> mic(frame_count);
-        whisper_ring_->pop(mic.data(), frame_count);
-        ListenerDsp::mix_whisper_mic(mixed.data(), mic.data(), frame_count, 2, 0.25f, 1.25f);
+        dispatch_mic_buf_.resize(frame_count);
+        whisper_ring_->pop(dispatch_mic_buf_.data(), frame_count);
+        ListenerDsp::mix_whisper_mic(dispatch_mix_buf_.data(), dispatch_mic_buf_.data(), frame_count, 2, 0.25f, 1.25f);
     }
 
     float peak = 0.0f;
-    for (float s : mixed) {
+    for (float s : dispatch_mix_buf_) {
         peak = std::max(peak, std::fabs(s));
     }
     capture_peak_.store(std::min(1.0f, peak));
@@ -492,12 +566,11 @@ void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t fr
             if (source_mode_.load() == AudioSourceMode::SystemLoopback && !active_capture_id_.empty() && id == active_capture_id_) {
                 continue;
             }
-            const size_t samples_to_push = static_cast<size_t>(frame_count) * 2;
-            if (w->ring->available_write() < samples_to_push) {
+            if (w->ring->available_write() < total_samples) {
                 // Keep output latency bounded if a Bluetooth endpoint stalls temporarily
-                w->ring->discard(samples_to_push);
+                w->ring->discard(total_samples);
             }
-            w->ring->push(mixed.data(), samples_to_push);
+            w->ring->push(dispatch_mix_buf_.data(), total_samples);
         }
     }
 
@@ -508,7 +581,7 @@ void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t fr
         cb = net_cb_;
     }
     if (cb) {
-        cb(mixed.data(), frame_count);
+        cb(dispatch_mix_buf_.data(), frame_count);
     }
 }
 

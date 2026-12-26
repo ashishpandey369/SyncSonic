@@ -59,10 +59,15 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#30363D" BorderThickness="1" CornerRadius="12" Padding="10,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusPillTxt" Text="READY" FontSize="11" FontWeight="Bold" Foreground="#8B949E"/>
+                </Border>
+                <Button x:Name="GuideBtn" Content="Guide" Style="{StaticResource SecondaryBtn}"
+                        Margin="0,0,8,0" Click="GuideBtn_Click"/>
                 <Button x:Name="WhisperBtn" Content="Whisper Mic: OFF" Style="{StaticResource SecondaryBtn}"
-                        Margin="0,0,10,0" Click="WhisperBtn_Click"/>
-                <Button x:Name="RefreshBtn" Content="Refresh Devices" Style="{StaticResource SecondaryBtn}"
-                        Margin="0,0,10,0" Click="RefreshBtn_Click"/>
+                        Margin="0,0,8,0" Click="WhisperBtn_Click"/>
+                <Button x:Name="RefreshBtn" Content="Refresh" Style="{StaticResource SecondaryBtn}"
+                        Margin="0,0,8,0" Click="RefreshBtn_Click"/>
                 <Button x:Name="StartStopBtn" Content="Start Streaming" Style="{StaticResource PrimaryBtn}"
                         Click="StartStopBtn_Click"/>
             </StackPanel>
@@ -234,9 +239,13 @@
 
                         <Border Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Host Address (LAN / Hotspot):" FontSize="11" Foreground="#8B949E"/>
+                                <DockPanel>
+                                    <TextBlock Text="Host Address (LAN / Hotspot):" FontSize="11" Foreground="#8B949E" VerticalAlignment="Center"/>
+                                    <Button x:Name="CopyIpBtn" Content="Copy IP" Style="{StaticResource SecondaryBtn}"
+                                            DockPanel.Dock="Right" Padding="8,2" FontSize="11" Click="CopyIpBtn_Click"/>
+                                </DockPanel>
                                 <TextBlock x:Name="LocalIpTxt" Text="Detecting..." FontSize="13" FontWeight="SemiBold"
-                                           Foreground="#79C0FF" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                           Foreground="#79C0FF" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                 <TextBlock Text="UDP Ports: 47200 (Discovery) / 47201 (Audio)" FontSize="11" Foreground="#8B949E" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Border>

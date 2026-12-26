@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -7,6 +8,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using WinForms = System.Windows.Forms;
+using Color = System.Windows.Media.Color;
 
 namespace SyncSonic.Windows;
 
@@ -14,7 +17,10 @@ public partial class MainWindow : Window
 {
     private readonly IntPtr _engine;
     private readonly DispatcherTimer _uiTimer;
+    private readonly AppSettings _settings;
+    private WinForms.NotifyIcon? _trayIcon;
     private bool _suppressEvents;
+    private bool _reallyExiting;
 
     public ObservableCollection<EndpointViewModel> Endpoints { get; } = new();
     public ObservableCollection<NetworkClientViewModel> NetworkClients { get; } = new();
@@ -24,11 +30,17 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _engine = NativeBridge.ss_create();
+        _settings = SettingsStore.Load();
 
         EndpointsList.ItemsSource = Endpoints;
         NetworkClientsList.ItemsSource = NetworkClients;
         SourceCombo.ItemsSource = SourceOptions;
 
+        RoomNameBox.Text = _settings.RoomName;
+        PinBox.Text = _settings.Pin;
+        CodecCombo.SelectedIndex = Math.Clamp(_settings.CodecIndex, 0, 1);
+
+        SetupTrayIcon();
         RefreshDevices();
         RefreshLocalIps();
 
@@ -36,11 +48,85 @@ public partial class MainWindow : Window
         _uiTimer.Tick += UiTimer_Tick;
         _uiTimer.Start();
 
-        Closed += (_, _) =>
+        Closing += (_, e) =>
         {
+            if (!_reallyExiting && _settings.MinimizeToTray && _trayIcon != null)
+            {
+                e.Cancel = true;
+                Hide();
+                _trayIcon.ShowBalloonTip(1500, "SyncSonic", "Running in background tray. Double-click icon to reopen.", WinForms.ToolTipIcon.Info);
+                return;
+            }
+            SaveCurrentSettings();
             _uiTimer.Stop();
+            _trayIcon?.Dispose();
             NativeBridge.ss_destroy(_engine);
         };
+    }
+
+    private void SetupTrayIcon()
+    {
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            var icon = (!string.IsNullOrEmpty(exePath) && File.Exists(exePath))
+                ? System.Drawing.Icon.ExtractAssociatedIcon(exePath)
+                : null;
+
+            var menu = new WinForms.ContextMenuStrip();
+            menu.Items.Add("Open SyncSonic", null, (_, _) => RestoreFromTray());
+            menu.Items.Add("Start / Stop Streaming", null, (_, _) => Dispatcher.Invoke(() => StartStopBtn_Click(this, new RoutedEventArgs())));
+            menu.Items.Add(new WinForms.ToolStripSeparator());
+            menu.Items.Add("Exit SyncSonic", null, (_, _) =>
+            {
+                _reallyExiting = true;
+                Dispatcher.Invoke(Close);
+            });
+
+            _trayIcon = new WinForms.NotifyIcon
+            {
+                Icon = icon ?? System.Drawing.SystemIcons.Application,
+                Text = "SyncSonic — One Source. Every Ear.",
+                Visible = true,
+                ContextMenuStrip = menu
+            };
+            _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+        }
+        catch
+        {
+        }
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void SaveCurrentSettings()
+    {
+        _settings.RoomName = RoomNameBox.Text.Trim();
+        _settings.Pin = PinBox.Text.Trim();
+        _settings.CodecIndex = CodecCombo.SelectedIndex;
+        if (SourceCombo.SelectedItem is SourceDeviceOption opt)
+        {
+            _settings.SourceId = opt.Id;
+            _settings.SourceMode = opt.SourceMode;
+        }
+        foreach (var ep in Endpoints)
+        {
+            _settings.Endpoints[ep.Id] = new SavedEndpointSetting
+            {
+                Enabled = ep.Enabled,
+                Volume = ep.Volume,
+                DelayMs = ep.DelayMs,
+                Muted = ep.Muted,
+                MonoDownmix = ep.MonoDownmix,
+                EqPreset = (byte)ep.EqPreset
+            };
+        }
+        SettingsStore.Save(_settings);
     }
 
     private void RefreshLocalIps()
@@ -78,13 +164,26 @@ public partial class MainWindow : Window
                 }
                 else
                 {
-                    Endpoints.Add(new EndpointViewModel
+                    var vm = new EndpointViewModel
                     {
                         Id = d.id,
                         Name = d.name,
                         IsBluetooth = d.is_bluetooth != 0,
                         IsDefault = d.is_default != 0
-                    });
+                    };
+                    if (_settings.Endpoints.TryGetValue(d.id, out var saved))
+                    {
+                        vm.Enabled = saved.Enabled;
+                        vm.Volume = saved.Volume;
+                        vm.DelayMs = saved.DelayMs;
+                        vm.Muted = saved.Muted;
+                        vm.MonoDownmix = saved.MonoDownmix;
+                        vm.EqPreset = (EqPresetOption)saved.EqPreset;
+                        var p = vm.ToNativeProfile();
+                        NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref p);
+                        NativeBridge.ss_set_output_enabled(_engine, vm.Id, vm.Enabled ? 1 : 0);
+                    }
+                    Endpoints.Add(vm);
                 }
 
                 SourceOptions.Add(new SourceDeviceOption
@@ -102,9 +201,11 @@ public partial class MainWindow : Window
                 SourceMode = 1
             });
 
-            if (SourceCombo.SelectedIndex < 0 && SourceOptions.Count > 0)
+            var matchIdx = SourceOptions.ToList().FindIndex(s => s.Id == _settings.SourceId && s.SourceMode == _settings.SourceMode);
+            SourceCombo.SelectedIndex = matchIdx >= 0 ? matchIdx : 0;
+            if (SourceCombo.SelectedItem is SourceDeviceOption sel)
             {
-                SourceCombo.SelectedIndex = 0;
+                NativeBridge.ss_set_source(_engine, sel.SourceMode, sel.SourceMode == 1 ? "" : sel.Id);
             }
             OutputCountTxt.Text = $"{Endpoints.Count} audio endpoint(s)";
         }
@@ -117,6 +218,12 @@ public partial class MainWindow : Window
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
         if (_engine == IntPtr.Zero) return;
+
+        if (NativeBridge.ss_poll_devices_changed(_engine) != 0)
+        {
+            RefreshDevices();
+            RefreshLocalIps();
+        }
 
         CapturePeakBar.Value = Math.Clamp(NativeBridge.ss_get_capture_peak(_engine) * 100.0, 0.0, 100.0);
 
@@ -157,6 +264,7 @@ public partial class MainWindow : Window
     {
         if (_suppressEvents || SourceCombo.SelectedItem is not SourceDeviceOption opt) return;
         NativeBridge.ss_set_source(_engine, opt.SourceMode, opt.SourceMode == 1 ? "" : opt.Id);
+        SaveCurrentSettings();
     }
 
     private void StartStopBtn_Click(object sender, RoutedEventArgs e)
@@ -168,6 +276,8 @@ public partial class MainWindow : Window
             {
                 StartStopBtn.Content = "Stop Streaming";
                 StartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0xDA, 0x36, 0x33));
+                StatusPillTxt.Text = "STREAMING LIVE";
+                StatusPillTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x3F, 0xB9, 0x50));
             }
         }
         else
@@ -175,6 +285,8 @@ public partial class MainWindow : Window
             NativeBridge.ss_stop_engine(_engine);
             StartStopBtn.Content = "Start Streaming";
             StartStopBtn.Background = new SolidColorBrush(Color.FromRgb(0x23, 0x86, 0x36));
+            StatusPillTxt.Text = "READY";
+            StatusPillTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x8B, 0x94, 0x9E));
         }
     }
 
@@ -182,6 +294,38 @@ public partial class MainWindow : Window
     {
         RefreshDevices();
         RefreshLocalIps();
+    }
+
+    private void CopyIpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(LocalIpTxt.Text);
+            CopyIpBtn.Content = "Copied!";
+            Task.Delay(1500).ContinueWith(_ => Dispatcher.Invoke(() => CopyIpBtn.Content = "Copy IP"));
+        }
+        catch
+        {
+        }
+    }
+
+    private void GuideBtn_Click(object sender, RoutedEventArgs e)
+    {
+        System.Windows.MessageBox.Show(
+            "How SyncSonic Streams Audio to Every Ear:\n\n" +
+            "1. PC Multi-Bluetooth Mode:\n" +
+            "   • Pair 2–3 Bluetooth headphones directly to Windows.\n" +
+            "   • Check the boxes next to each earphone, then click 'Start Streaming'.\n" +
+            "   • Use 'Auto-Align All Delays' so different earbuds play in exact sync.\n\n" +
+            "2. Android & Wi-Fi Mesh Mode:\n" +
+            "   • Click 'Start Wi-Fi Room' on the right panel.\n" +
+            "   • Connect Android phones to the same Wi-Fi or PC/Phone Hotspot.\n" +
+            "   • Open SyncSonic on Android — your PC room appears automatically (UDP 47200/47201).\n\n" +
+            "3. Tray Mode:\n" +
+            "   • Closing the window minimizes SyncSonic to the system tray. Right-click the tray icon to Exit.",
+            "SyncSonic Connectivity Guide",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
     }
 
     private void WhisperBtn_Click(object sender, RoutedEventArgs e)
@@ -197,10 +341,11 @@ public partial class MainWindow : Window
 
     private void EndpointToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressEvents || sender is not CheckBox cb || cb.Tag is not EndpointViewModel vm) return;
+        if (_suppressEvents || sender is not System.Windows.Controls.CheckBox cb || cb.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
         NativeBridge.ss_set_output_enabled(_engine, vm.Id, vm.Enabled ? 1 : 0);
+        SaveCurrentSettings();
     }
 
     private void ProfileControl_Changed(object sender, RoutedEventArgs e)
@@ -208,18 +353,20 @@ public partial class MainWindow : Window
         if (_suppressEvents || sender is not FrameworkElement fe || fe.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
+        SaveCurrentSettings();
     }
 
     private void EqCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressEvents || sender is not ComboBox cb || cb.Tag is not EndpointViewModel vm) return;
+        if (_suppressEvents || sender is not System.Windows.Controls.ComboBox cb || cb.Tag is not EndpointViewModel vm) return;
         var profile = vm.ToNativeProfile();
         NativeBridge.ss_update_listener_profile(_engine, vm.Id, ref profile);
+        SaveCurrentSettings();
     }
 
     private async void CalibrateEndpoint_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button btn || btn.Tag is not EndpointViewModel vm) return;
+        if (sender is not System.Windows.Controls.Button btn || btn.Tag is not EndpointViewModel vm) return;
         btn.IsEnabled = false;
         vm.CalibrationNote = "Playing chirp & listening...";
         var res = await Task.Run(() =>
@@ -237,7 +384,6 @@ public partial class MainWindow : Window
         AutoAlignAllBtn.Content = "Calibrating...";
         int aligned = await Task.Run(() => NativeBridge.ss_auto_align_all(_engine));
 
-        // Pull updated delay values back to UI
         var statsArr = new SSEndpointStats[32];
         int n = NativeBridge.ss_get_output_stats(_engine, statsArr, statsArr.Length);
         _suppressEvents = true;
@@ -257,6 +403,7 @@ public partial class MainWindow : Window
         {
             _suppressEvents = false;
         }
+        SaveCurrentSettings();
 
         AutoAlignAllBtn.Content = $"Auto-Align All Delays ({aligned} OK)";
         AutoAlignAllBtn.IsEnabled = true;
@@ -272,6 +419,7 @@ public partial class MainWindow : Window
             {
                 NetworkHostBtn.Content = "Stop Wi-Fi Room";
                 NetworkHostBtn.Background = new SolidColorBrush(Color.FromRgb(0xDA, 0x36, 0x33));
+                SaveCurrentSettings();
             }
         }
         else

@@ -19,8 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,6 +49,7 @@ fun SyncSonicScreen(
     val route by vm.route.collectAsState()
     val cal by vm.calibration.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -61,6 +64,9 @@ fun SyncSonicScreen(
     if (showGuideDialog) {
         ConnectivityGuideDialog(
             windowsReleaseUrl = windowsReleaseUrl,
+            onCopyWindowsLink = {
+                clipboard.setText(AnnotatedString(windowsReleaseUrl))
+            },
             onOpenWindowsDownload = {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(windowsReleaseUrl))
                 context.startActivity(intent)
@@ -246,7 +252,25 @@ fun SyncSonicScreen(
 
                     // Sync Telemetry
                     SectionCard("Live Sync Status") {
-                        Text(recv.statusText, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(recv.statusText, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                            val healthLabel = when {
+                                !recv.connected -> "IDLE"
+                                kotlin.math.abs(recv.driftMs) < 12.0 -> "SYNC LOCKED"
+                                kotlin.math.abs(recv.driftMs) < 35.0 -> "ALIGNING"
+                                else -> "RESYNCING"
+                            }
+                            Text(
+                                healthLabel,
+                                color = if (recv.connected && kotlin.math.abs(recv.driftMs) < 15.0) Color(0xFF3FB950) else TextMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "RTT: %.1f ms  |  Drift: %+.1f ms  |  Buffer: %d frames  |  Packets: %d".format(
@@ -397,6 +421,7 @@ fun SyncSonicScreen(
 @Composable
 private fun ConnectivityGuideDialog(
     windowsReleaseUrl: String,
+    onCopyWindowsLink: () -> Unit,
     onOpenWindowsDownload: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -417,7 +442,8 @@ private fun ConnectivityGuideDialog(
 
                 Text("2. Windows PC Mode (Direct Multi-Bluetooth Hub)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text(
-                    "• Pair 2–3 Bluetooth earphones directly to your Windows PC.\n" +
+                    "• Install SyncSonic-Setup.exe on your Windows 10/11 PC.\n" +
+                        "• Pair 2–3 Bluetooth earphones directly to Windows.\n" +
                         "• SyncSonic captures Windows system audio via WASAPI Loopback and splits it into isolated audio worker threads—one per earphone—with independent volume, 1-ear Mono, 3-band EQ, and Auto-Acoustic Delay alignment.",
                     color = TextMuted, fontSize = 12.sp
                 )
@@ -433,16 +459,21 @@ private fun ConnectivityGuideDialog(
                 )
                 Spacer(Modifier.height(10.dp))
 
-                Text("4. Get the Windows Desktop App (.exe)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text("4. Get the Windows Installer (SyncSonic-Setup.exe)", color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 Text(windowsReleaseUrl, color = AccentBlue, fontSize = 11.sp)
             }
         },
         confirmButton = {
-            Button(
-                onClick = onOpenWindowsDownload,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-            ) {
-                Text("Download .exe")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onCopyWindowsLink) {
+                    Text("Copy Link", color = TextPrimary)
+                }
+                Button(
+                    onClick = onOpenWindowsDownload,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                ) {
+                    Text("Download")
+                }
             }
         },
         dismissButton = {

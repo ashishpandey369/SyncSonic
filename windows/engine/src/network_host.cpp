@@ -134,7 +134,7 @@ void NetworkHost::set_room_config(const std::string& room_name, const std::strin
 void NetworkHost::broadcast_audio(const float* interleaved_48k_stereo, uint32_t frame_count) {
     if (!running_.load() || !interleaved_48k_stereo || frame_count == 0) return;
 
-    std::vector<ClientEntry> snapshot;
+    tx_clients_scratch_.clear();
     {
         std::lock_guard<std::mutex> lk(clients_mtx_);
         if (clients_.empty()) return;
@@ -143,16 +143,15 @@ void NetworkHost::broadcast_audio(const float* interleaved_48k_stereo, uint32_t 
             if (now - it->second.info.last_seen_us > 15'000'000) {
                 it = clients_.erase(it);
             } else {
-                snapshot.push_back(it->second);
+                tx_clients_scratch_.push_back(it->second);
                 ++it;
             }
         }
     }
-    if (snapshot.empty()) return;
+    if (tx_clients_scratch_.empty()) return;
 
     const AudioCodecType codec = codec_.load();
-    std::vector<uint8_t> encoded;
-    AudioCodec::encode(codec, interleaved_48k_stereo, frame_count, kDefaultChannels, encoded);
+    AudioCodec::encode(codec, interleaved_48k_stereo, frame_count, kDefaultChannels, tx_encoded_buf_);
 
     AudioFrameHeader fhdr{};
     fhdr.session_id = 0;
@@ -163,16 +162,21 @@ void NetworkHost::broadcast_audio(const float* interleaved_48k_stereo, uint32_t 
     fhdr.frame_samples = static_cast<uint16_t>(frame_count);
     fhdr.codec = static_cast<uint8_t>(codec);
 
-    std::vector<uint8_t> payload(sizeof(AudioFrameHeader) + encoded.size());
-    std::memcpy(payload.data(), &fhdr, sizeof(AudioFrameHeader));
-    if (!encoded.empty()) {
-        std::memcpy(payload.data() + sizeof(AudioFrameHeader), encoded.data(), encoded.size());
+    const uint32_t payload_size = static_cast<uint32_t>(sizeof(AudioFrameHeader) + tx_encoded_buf_.size());
+    tx_packet_buf_.resize(sizeof(PacketHeader) + payload_size);
+    PacketHeader phdr{};
+    phdr.type = static_cast<uint8_t>(PacketType::AudioFrame);
+    phdr.payload_size = payload_size;
+    std::memcpy(tx_packet_buf_.data(), &phdr, sizeof(PacketHeader));
+    std::memcpy(tx_packet_buf_.data() + sizeof(PacketHeader), &fhdr, sizeof(AudioFrameHeader));
+    if (!tx_encoded_buf_.empty()) {
+        std::memcpy(tx_packet_buf_.data() + sizeof(PacketHeader) + sizeof(AudioFrameHeader),
+                    tx_encoded_buf_.data(), tx_encoded_buf_.size());
     }
-    auto pkt = serialize_packet(PacketType::AudioFrame, payload.data(), static_cast<uint32_t>(payload.size()));
 
     SOCKET as = static_cast<SOCKET>(audio_sock_);
-    for (const auto& c : snapshot) {
-        sendto(as, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0,
+    for (const auto& c : tx_clients_scratch_) {
+        sendto(as, reinterpret_cast<const char*>(tx_packet_buf_.data()), static_cast<int>(tx_packet_buf_.size()), 0,
                reinterpret_cast<const sockaddr*>(c.sockaddr_bytes), static_cast<int>(c.sockaddr_storage_len));
     }
 

@@ -28,6 +28,7 @@ target_link_libraries(syncsonic_win_static PUBLIC
 
 add_library(syncsonic_engine SHARED
     src/syncsonic_c_api.cpp
+    src/syncsonic_engine.rc
 )
 target_compile_definitions(syncsonic_engine PRIVATE SYNCSONIC_ENGINE_EXPORTS)
 target_link_libraries(syncsonic_engine PUBLIC

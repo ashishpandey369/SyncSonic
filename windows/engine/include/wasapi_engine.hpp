@@ -75,6 +75,8 @@ public:
     // Live stats snapshot for UI
     std::vector<EndpointStats> get_output_stats() const;
     float capture_peak_level() const { return capture_peak_.load(); }
+    bool poll_devices_changed() { return devices_dirty_.exchange(false); }
+    void mark_devices_dirty() { devices_dirty_.store(true); }
 
 private:
     struct OutputWorker {
@@ -122,6 +124,15 @@ private:
 
     mutable std::mutex net_cb_mtx_;
     AudioFrameCallback net_cb_;
+
+    // Pre-allocated real-time scratch buffers (capture thread only)
+    std::vector<float> dispatch_mix_buf_;
+    std::vector<float> dispatch_mic_buf_;
+
+    std::atomic<bool> devices_dirty_{false};
+    std::atomic<bool> watcher_running_{false};
+    std::thread watcher_thread_;
+    void device_watcher_loop();
 };
 
 } // namespace syncsonic::win

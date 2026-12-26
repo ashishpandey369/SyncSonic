@@ -83,6 +83,11 @@ private:
     std::unordered_map<uint32_t, ClientEntry> clients_;
     std::atomic<uint32_t> next_session_id_{100};
     std::atomic<uint32_t> audio_seq_{0};
+
+    // Reusable broadcast buffers (avoid per-10ms heap allocs)
+    std::vector<ClientEntry> tx_clients_scratch_;
+    std::vector<uint8_t> tx_encoded_buf_;
+    std::vector<uint8_t> tx_packet_buf_;
 };
 
 } // namespace syncsonic::win

@@ -3,8 +3,13 @@
 Cross-platform multi-Bluetooth & synchronized Wi-Fi audio streaming for **Windows** and **Android**, powered by a shared **C++20 real-time audio & clock-sync core**.
 
 ## Direct Downloads
-- **Windows App (`.exe` in repo — requires .NET 9 Desktop Runtime):** [`downloads/SyncSonic.exe`](downloads/SyncSonic.exe)
-- **Windows Standalone `.exe` (zero-dependency) & Android `.apk`:** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
+- **Windows Setup Installer (`SyncSonic-Setup.exe`) & Android APK (`app-debug.apk`):** [GitHub Releases](https://github.com/ashishpandey369/SyncSonic/releases)
+- **Windows Portable App (`.exe` in repo — requires .NET 9 Desktop Runtime):** [`downloads/SyncSonic.exe`](downloads/SyncSonic.exe)
+
+### Windows SmartScreen Note
+Until binaries are Authenticode-signed with a publicly trusted Code Signing Certificate, Windows Defender SmartScreen shows *"Windows protected your PC"* on first launch for any newly released `.exe`.
+- **Users:** Click **More info → Run anyway** (or build locally from source).
+- **Maintainers (to eliminate SmartScreen permanently):** Add `SIGNING_CERT_BASE64` and `SIGNING_CERT_PASSWORD` to GitHub Repository Secrets (or enroll in SignPath Foundation / Azure Trusted Signing). [`.github/workflows/build.yml`](.github/workflows/build.yml) automatically signs `SyncSonic.exe` and `SyncSonic-Setup.exe` when those secrets are present.
 
 ## Architecture
 - [`core/`](core/): Shared OS-independent C++20 engine

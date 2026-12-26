@@ -204,6 +204,7 @@ class ReceiverService : Service() {
                 var lastPingMs = 0L
                 var lastHbMs = 0L
                 val buf = ByteArray(4096)
+                val recvPkt = DatagramPacket(buf, buf.size)
 
                 while (connected.get()) {
                     val nowMs = System.currentTimeMillis()
@@ -220,20 +221,20 @@ class ReceiverService : Service() {
                     }
 
                     try {
-                        val p = DatagramPacket(buf, buf.size)
-                        aSock.receive(p)
+                        recvPkt.setData(buf, 0, buf.size)
+                        aSock.receive(recvPkt)
                         val t4 = System.nanoTime() / 1000L
-                        val hdr = SyncProtocol.parseHeader(p.data, p.length)
+                        val hdr = SyncProtocol.parseHeader(recvPkt.data, recvPkt.length)
                         if (hdr != null) {
                             when (hdr.type) {
                                 SyncProtocol.TYPE_CLOCK_PONG -> {
-                                    val pong = SyncProtocol.parseClockSync(p.data, p.length)
+                                    val pong = SyncProtocol.parseClockSync(recvPkt.data, recvPkt.length)
                                     if (pong != null) {
                                         NativeEngine.nativeRecordClockPong(nativePtr, pong.t1, pong.t2, pong.t3, t4)
                                     }
                                 }
                                 SyncProtocol.TYPE_AUDIO_FRAME -> {
-                                    NativeEngine.nativePushAudioPacket(nativePtr, p.data, p.length)
+                                    NativeEngine.nativePushAudioPacket(nativePtr, recvPkt.data, recvPkt.length)
                                 }
                             }
                         }

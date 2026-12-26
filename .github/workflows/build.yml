@@ -20,13 +20,36 @@ jobs:
           cmake -S windows/engine -B windows/engine/build -G "MinGW Makefiles" -DCMAKE_CXX_COMPILER=g++
           cmake --build windows/engine/build -j 4
           ctest --test-dir windows/engine/build --output-on-failure -V
-      - name: Publish Standalone Windows .exe
+      - name: Publish Compressed Standalone Windows .exe
         run: |
-          dotnet publish windows/app/SyncSonic.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist/windows
+          dotnet publish windows/app/SyncSonic.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/win-compressed
+      - name: Build Windows Setup Installer (Inno Setup)
+        shell: powershell
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "windows\installer\SyncSonic.iss"
+      - name: Optional Authenticode Code Signing
+        if: env.SIGNING_CERT_BASE64 != '' && env.SIGNING_CERT_PASSWORD != ''
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        shell: powershell
+        run: |
+          $certPath = "$env:RUNNER_TEMP\syncsonic_cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1 -ExpandProperty FullName
+          & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\win-compressed\SyncSonic.exe"
+          & $signtool sign /f $certPath /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "dist\installer\SyncSonic-Setup.exe"
+          Remove-Item $certPath -Force
       - uses: actions/upload-artifact@v4
         with:
           name: SyncSonic-Windows-x64
-          path: dist/windows/SyncSonic.exe
+          path: |
+            dist/installer/SyncSonic-Setup.exe
+            dist/win-compressed/SyncSonic.exe
 
   android:
     runs-on: ubuntu-latest
@@ -71,5 +94,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            artifacts/SyncSonic-Windows-x64/SyncSonic-Setup.exe
             artifacts/SyncSonic-Windows-x64/SyncSonic.exe
             artifacts/SyncSonic-Android-APK/app-debug.apk
