@@ -89,13 +89,33 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Extract Release Notes from CHANGELOG.md
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          awk -v ver="$VER" '
+            $0 ~ "^## v" ver "($| )" { found=1; print; next }
+            /^## v/ && found { exit }
+            found { print }
+          ' CHANGELOG.md > release_body.md || true
+          if [ ! -s release_body.md ]; then
+            echo "## ${TAG} — Stable" > release_body.md
+            echo "" >> release_body.md
+            git log -1 --pretty=%B >> release_body.md
+          fi
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           fail_on_unmatched_files: true
+          generate_release_notes: true
+          body_path: release_body.md
           files: |
             artifacts/SyncSonic-Windows-Installer/SyncSonic-Setup.exe
             artifacts/SyncSonic-Android-APK/SyncSonic-Android.apk
