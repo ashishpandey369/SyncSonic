@@ -92,6 +92,43 @@
             <Setter Property="Padding" Value="8,5"/>
         </Style>
 
+        <!-- Mobile-Style Green Pill Toggle Switch for Windows Settings -->
+        <Style TargetType="CheckBox" x:Key="GreenSwitchStyle">
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Margin" Value="0,4,0,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Grid Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <ContentPresenter Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0"
+                                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+                            <Border x:Name="Track" Grid.Column="1" Width="44" Height="24" CornerRadius="12"
+                                    Background="#334155" VerticalAlignment="Center">
+                                <Ellipse x:Name="Thumb" Width="18" Height="18" Fill="#FFFFFF"
+                                         HorizontalAlignment="Left" Margin="3,0,0,0"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="#22C55E"/>
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
+                                <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Shared Track / Radio Glass Card Template -->
         <DataTemplate x:Key="TrackTileTemplate">
             <Border Background="#18FFFFFF" BorderBrush="#28FFFFFF" BorderThickness="1" CornerRadius="10"
@@ -128,7 +165,7 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Grid>
+    <Grid x:Name="RootGrid">
         <!-- Ambient Logo-Matched Gradient Backdrop -->
         <Grid.Background>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
@@ -239,7 +276,7 @@
                             ToolTip="Click to check or install updates">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="VersionDot" Width="7" Height="7" Fill="#3FB950" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.7 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
+                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.8 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
                         </StackPanel>
                     </Button>
                     <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="14" Padding="9,4" Margin="0,2,6,2">
@@ -562,17 +599,17 @@
                                         <ComboBoxItem Content="Monospace"/>
                                     </ComboBox>
 
-                                    <CheckBox x:Name="ReduceAnimCheck" Content="Reduce animation" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="ReduceBlurCheck" Content="Reduce dynamic blur" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="DisableBlendCheck" Content="Disable blend effects" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="GlassCheck" Content="Liquid Glass (magnifying nav &amp; frosted panels)" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="PerfGlassCheck" Content="Better Performance for Glass" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="ProgressiveBlurCheck" Content="Progressive Blur" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="ReduceAnimCheck" Style="{StaticResource GreenSwitchStyle}" Content="Reduce animation"/>
+                                    <CheckBox x:Name="ReduceBlurCheck" Style="{StaticResource GreenSwitchStyle}" Content="Reduce dynamic blur"/>
+                                    <CheckBox x:Name="DisableBlendCheck" Style="{StaticResource GreenSwitchStyle}" Content="Disable blend effects"/>
+                                    <CheckBox x:Name="GlassCheck" Style="{StaticResource GreenSwitchStyle}" Content="Liquid Glass (magnifying nav &amp; frost)" IsChecked="True"/>
+                                    <CheckBox x:Name="PerfGlassCheck" Style="{StaticResource GreenSwitchStyle}" Content="Better Performance for Glass"/>
+                                    <CheckBox x:Name="ProgressiveBlurCheck" Style="{StaticResource GreenSwitchStyle}" Content="Progressive Blur" IsChecked="True" Margin="0,4,0,10"/>
 
-                                    <CheckBox x:Name="FullScreenCoverCheck" Content="Full-screen cover art" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="Cover43Check" Content="4:3 cover art" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="FullAlbumCoverCheck" Content="Full-screen album/playlist cover" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="ShowTotalDurCheck" Content="Show total duration" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="FullScreenCoverCheck" Style="{StaticResource GreenSwitchStyle}" Content="Full-screen cover art" IsChecked="True"/>
+                                    <CheckBox x:Name="Cover43Check" Style="{StaticResource GreenSwitchStyle}" Content="4:3 cover art"/>
+                                    <CheckBox x:Name="FullAlbumCoverCheck" Style="{StaticResource GreenSwitchStyle}" Content="Full-screen album/playlist cover"/>
+                                    <CheckBox x:Name="ShowTotalDurCheck" Style="{StaticResource GreenSwitchStyle}" Content="Show total duration"/>
                                 </StackPanel>
                             </Border>
 
@@ -588,14 +625,14 @@
                                         <ComboBoxItem Content="Simple"/>
                                     </ComboBox>
 
-                                    <CheckBox x:Name="AnimatedCoverCheck" Content="Animated cover art" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="DisableArtistVideoCheck" Content="Disable artist's looping video" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="AnimatedCellularCheck" Content="Play animated cover over cellular" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="ArtistSignaturesCheck" Content="Artist signatures" Foreground="#F1F5F9" Margin="0,0,0,10"/>
+                                    <CheckBox x:Name="AnimatedCoverCheck" Style="{StaticResource GreenSwitchStyle}" Content="Animated cover art" IsChecked="True"/>
+                                    <CheckBox x:Name="DisableArtistVideoCheck" Style="{StaticResource GreenSwitchStyle}" Content="Disable artist's looping video"/>
+                                    <CheckBox x:Name="AnimatedCellularCheck" Style="{StaticResource GreenSwitchStyle}" Content="Play animated cover over cellular"/>
+                                    <CheckBox x:Name="ArtistSignaturesCheck" Style="{StaticResource GreenSwitchStyle}" Content="Artist signatures" Margin="0,4,0,10"/>
 
                                     <TextBlock Text="Lyrics" FontSize="15.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="HideLyricsPreviewCheck" Content="Hide Lyrics Preview" Foreground="#F1F5F9" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="BlurLyricsCheck" Content="Blur unfocused lyrics" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,8"/>
+                                    <CheckBox x:Name="HideLyricsPreviewCheck" Style="{StaticResource GreenSwitchStyle}" Content="Hide Lyrics Preview"/>
+                                    <CheckBox x:Name="BlurLyricsCheck" Style="{StaticResource GreenSwitchStyle}" Content="Blur unfocused lyrics" IsChecked="True" Margin="0,4,0,8"/>
 
                                     <TextBlock Text="Lyrics sources" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
                                     <ComboBox x:Name="LyricsSourcesCombo" Height="28" Margin="0,0,0,8" SelectedIndex="0">
@@ -619,7 +656,7 @@
                                     <Button Content="Modify Music Languages" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Padding="14,5" Margin="0,0,0,12" Click="OpenLanguagePicker_Click"/>
 
                                     <TextBlock Text="Window &amp; Background Behavior" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
-                                    <CheckBox x:Name="MinimizeToTrayCheck" Content="Keep running in system tray when clicking X" IsChecked="False" Foreground="#F1F5F9" Margin="0,0,0,4"/>
+                                    <CheckBox x:Name="MinimizeToTrayCheck" Style="{StaticResource GreenSwitchStyle}" Content="Keep running in system tray on X" IsChecked="False"/>
                                     <TextBlock Text="Off by default: clicking X shuts down SyncSonic completely." FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
                                     <StackPanel Orientation="Horizontal">

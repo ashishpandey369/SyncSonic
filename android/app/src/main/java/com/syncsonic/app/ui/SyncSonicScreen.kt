@@ -3,6 +3,7 @@ package com.syncsonic.app.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -112,8 +114,34 @@ fun SyncSonicScreen(
     var radioSearchQuery by remember { mutableStateOf("") }
     var radioLangChip by remember { mutableStateOf("") }
 
+    val isDark = when (app.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val themeBg = if (isDark) BgDark else Color(0xFFF1F5F9)
+    val themeCard = if (isDark) CardDark else Color(0xFFFFFFFF)
+    val themeBorder = if (isDark) BorderDark else Color(0x220F172A)
+    val themeText = if (isDark) TextPrimary else Color(0xFF0F172A)
+    val themeMuted = if (isDark) TextMuted else Color(0xFF475569)
+
     val windowsReleaseUrl = "https://github.com/ashishpandey369/SyncSonic/releases"
     val useRealGlass = app.liquidGlass && !app.reduceDynamicBlur && !app.betterGlassPerf && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    // Intercept Android Back button so it navigates within the app instead of exiting immediately
+    BackHandler(
+        enabled = showLanguagePicker || showNowPlaying || showSettings || showGuideDialog ||
+            (showUpdateDialog && !updateDownload.downloading) || selectedTab != 0
+    ) {
+        when {
+            showLanguagePicker && app.hasSelectedLanguages -> showLanguagePicker = false
+            showNowPlaying -> showNowPlaying = false
+            showSettings -> showSettings = false
+            showGuideDialog -> showGuideDialog = false
+            showUpdateDialog && !updateDownload.downloading -> vm.dismissUpdatePrompt()
+            selectedTab != 0 -> selectedTab = 0
+        }
+    }
 
     val glassModifier: (RoundedCornerShape) -> Modifier = { shape ->
         if (useRealGlass) {
@@ -122,25 +150,28 @@ fun SyncSonicScreen(
                 .hazeChild(
                     state = hazeState,
                     style = HazeDefaults.style(
-                        backgroundColor = CardDark,
-                        tint = HazeTint(Color(0x66141923)),
+                        backgroundColor = themeCard,
+                        tint = HazeTint(if (isDark) Color(0x66141923) else Color(0xCCFFFFFF)),
                         blurRadius = 22.dp
                     )
                 )
-                .border(1.dp, Color(0x3DFFFFFF), shape)
+                .border(1.dp, if (isDark) Color(0x3DFFFFFF) else Color(0x330F172A), shape)
         } else if (app.reduceDynamicBlur) {
             Modifier
                 .clip(shape)
-                .background(Color(0xF0141923), shape)
-                .border(1.dp, BorderDark, shape)
+                .background(if (isDark) Color(0xF0141923) else Color(0xF5FFFFFF), shape)
+                .border(1.dp, themeBorder, shape)
         } else {
             Modifier
                 .clip(shape)
                 .background(
-                    Brush.verticalGradient(listOf(Color(0xD91A2232), Color(0xE6101520))),
+                    Brush.verticalGradient(
+                        if (isDark) listOf(Color(0xD91A2232), Color(0xE6101520))
+                        else listOf(Color(0xE6FFFFFF), Color(0xE6E2E8F0))
+                    ),
                     shape
                 )
-                .border(1.dp, Color(0x38FFFFFF), shape)
+                .border(1.dp, if (isDark) Color(0x38FFFFFF) else Color(0x330F172A), shape)
         }
     }
 
@@ -261,7 +292,7 @@ fun SyncSonicScreen(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
+    Box(modifier = Modifier.fillMaxSize().background(themeBg)) {
         // Main scrollable content tagged as hazeSource
         Column(
             modifier = Modifier
@@ -283,8 +314,8 @@ fun SyncSonicScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Column {
-                        Text("SyncSonic", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("ONE SOURCE. EVERY EAR.", color = TextMuted, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text("SyncSonic", color = themeText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text("ONE SOURCE. EVERY EAR.", color = themeMuted, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -310,7 +341,7 @@ fun SyncSonicScreen(
                     }
 
                     IconButton(onClick = { settingsInitialTab = 1; showSettings = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = TextPrimary)
+                        Icon(Icons.Default.Settings, contentDescription = "Settings", tint = themeText)
                     }
 
                     Box {
@@ -620,6 +651,7 @@ fun SyncSonicScreen(
             SettingsAndMultiEarSheet(
                 vm = vm,
                 initialSectionTab = settingsInitialTab,
+                isDark = isDark,
                 onEditLanguages = { showSettings = false; showLanguagePicker = true },
                 onRequestCaptureHost = onRequestCaptureHost,
                 onClose = { showSettings = false }

@@ -24,14 +24,20 @@ import com.syncsonic.app.BuildConfig
 import com.syncsonic.app.audio.SyncProtocol
 import kotlin.math.roundToInt
 
+private val LocalSettingsDark = compositionLocalOf { true }
+
 @Composable
 fun SettingsAndMultiEarSheet(
     vm: SyncSonicViewModel,
     initialSectionTab: Int = 1,
+    isDark: Boolean = true,
     onEditLanguages: () -> Unit,
     onRequestCaptureHost: (roomName: String, pin: String) -> Unit,
     onClose: () -> Unit
 ) {
+    val bgColor = if (isDark) Color(0xFF0A0D14) else Color(0xFFF1F5F9)
+    val surfaceCard = if (isDark) Color(0xFF141923) else Color(0xFFFFFFFF)
+    val textMain = if (isDark) Color.White else Color(0xFF0F172A)
     val recv by vm.receiverState.collectAsState()
     val host by vm.hostState.collectAsState()
     val prof by vm.profile.collectAsState()
@@ -49,7 +55,8 @@ fun SettingsAndMultiEarSheet(
     var hostRoomName by remember { mutableStateOf("SyncSonic Room") }
     var hostPin by remember { mutableStateOf("") }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0A0D14)) {
+    CompositionLocalProvider(LocalSettingsDark provides isDark) {
+    Surface(modifier = Modifier.fillMaxSize(), color = bgColor) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -65,11 +72,11 @@ fun SettingsAndMultiEarSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = textMain)
                     }
                     Text(
                         if (sectionTab == 1) "Settings" else "Every Ear",
-                        color = Color.White,
+                        color = textMain,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -81,7 +88,7 @@ fun SettingsAndMultiEarSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            TabRow(selectedTabIndex = sectionTab, containerColor = Color(0xFF141923), contentColor = Color(0xFF38BDF8)) {
+            TabRow(selectedTabIndex = sectionTab, containerColor = surfaceCard, contentColor = Color(0xFF38BDF8)) {
                 Tab(selected = sectionTab == 0, onClick = { sectionTab = 0 }, text = { Text("Multi-Ear Nodes") })
                 Tab(selected = sectionTab == 1, onClick = { sectionTab = 1 }, text = { Text("Appearance & Glass") })
             }
@@ -532,6 +539,7 @@ fun SettingsAndMultiEarSheet(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -540,11 +548,18 @@ private fun SegmentedPillSelector(
     selectedIndex: Int,
     onSelected: (Int) -> Unit
 ) {
+    val isDark = LocalSettingsDark.current
+    val trackBg = if (isDark) Color(0xFF0E131D) else Color(0xFFE2E8F0)
+    val trackBorder = if (isDark) Color(0x22FFFFFF) else Color(0x1F0F172A)
+    val selBg = if (isDark) Color(0xFF3A4150) else Color.White
+    val selText = if (isDark) Color.White else Color(0xFF0F172A)
+    val mutedText = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF0E131D), RoundedCornerShape(22.dp))
-            .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(22.dp))
+            .background(trackBg, RoundedCornerShape(22.dp))
+            .border(1.dp, trackBorder, RoundedCornerShape(22.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -553,14 +568,14 @@ private fun SegmentedPillSelector(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .background(if (selected) Color(0xFF3A4150) else Color.Transparent, RoundedCornerShape(18.dp))
+                    .background(if (selected) selBg else Color.Transparent, RoundedCornerShape(18.dp))
                     .clickable { onSelected(idx) }
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
-                    color = if (selected) Color.White else Color(0xFF94A3B8),
+                    color = if (selected) selText else mutedText,
                     fontSize = 12.5.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                 )
@@ -576,6 +591,9 @@ private fun SettingsCycleRow(
     value: String,
     onClick: () -> Unit
 ) {
+    val isDark = LocalSettingsDark.current
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val subColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -585,23 +603,26 @@ private fun SettingsCycleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+            Text(title, color = titleColor, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = subColor, fontSize = 11.sp)
         }
-        Text("$value  >", color = Color(0xFF38BDF8), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        Text("$value  >", color = Color(0xFF0284C7), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 @Composable
 private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val isDark = LocalSettingsDark.current
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
+    val subColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+            Text(title, color = titleColor, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = subColor, fontSize = 11.sp)
         }
         Switch(
             checked = checked,
@@ -610,7 +631,7 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
                 checkedThumbColor = Color.White,
                 checkedTrackColor = Color(0xFF22C55E),
                 uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFF334155),
+                uncheckedTrackColor = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1),
                 uncheckedBorderColor = Color.Transparent
             )
         )
@@ -619,14 +640,18 @@ private fun SettingsSwitchRow(title: String, subtitle: String, checked: Boolean,
 
 @Composable
 private fun GlassSettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val isDark = LocalSettingsDark.current
+    val cardBg = if (isDark) Color(0xFF141923) else Color(0xFFFFFFFF)
+    val borderColor = if (isDark) Color(0x28FFFFFF) else Color(0x1F0F172A)
+    val titleColor = if (isDark) Color.White else Color(0xFF0F172A)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF141923), RoundedCornerShape(14.dp))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(14.dp))
+            .background(cardBg, RoundedCornerShape(14.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(14.dp)
     ) {
-        Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         content()
     }

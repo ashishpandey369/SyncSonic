@@ -1,6 +1,6 @@
 ; SyncSonic Windows Installer Script (Inno Setup 6)
 #define MyAppName "SyncSonic"
-#define MyAppVersion "1.3.7"
+#define MyAppVersion "1.3.8"
 #define MyAppPublisher "SyncSonic"
 #define MyAppURL "https://github.com/ashishpandey369/SyncSonic"
 #define MyAppExeName "SyncSonic.exe"

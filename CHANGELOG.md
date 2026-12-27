@@ -2,6 +2,19 @@
 
 All releases from **`v1.3.5`** onward are **Stable** builds.
 
+## v1.3.8 — Stable
+**Added:**
+- **Android Back button navigation (`BackHandler`):** Pressing Back now closes open overlays (Language Picker, Now Playing, Settings / Every Ear, Guide, Update dialog) or returns to the **Home** tab instead of exiting the app immediately.
+- **Windows green pill toggle switches (`GreenSwitchStyle`):** Upgraded all Settings toggles in the Windows desktop app to mobile-style rounded green pill switches matching Android.
+
+**Changed / Fixed:**
+- **Real Dark / Light / System Theme on Android:** Wired `app.themeMode` (`DARK`, `LIGHT`, `SYSTEM` via `isSystemInDarkTheme()`) across `SyncSonicScreen.kt` and `MultiEarSettingsSheet.kt` so backgrounds, cards, borders, segmented selectors, switches, and text polarity actually switch cleanly.
+- **Real Dark / Light / System Theme on Windows:** Added Windows registry `AppsUseLightTheme` detection for `System` mode and dynamically updated the root backdrop, DWM title bar, floating nav pill, mini-player bar, and Settings cards for Dark/Light modes.
+- Bumped versions to Windows `1.3.8.0` / Android `1.3.8` (`versionCode 14`).
+
+**Removed:**
+- Removed plain square checkboxes in Windows Settings (replaced by pill toggle switches).
+
 ## v1.3.7 — Stable
 **Added:**
 - Added **`System Media Output (Samsung Dual Audio / Auracast)`** shortcut button inside Android **Every Ear → Audio Outputs on This Device** (opens the system Media Output panel with fallback to Volume panel / Bluetooth Settings).

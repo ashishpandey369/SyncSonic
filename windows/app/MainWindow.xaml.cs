@@ -584,9 +584,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private static bool IsSystemLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            var val = key?.GetValue("AppsUseLightTheme");
+            return val is int i && i == 1;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private void ApplyAppearanceEffects()
     {
         if (AmbientCanvas == null || FloatingNavPill == null || MiniPlayerBar == null) return;
+
+        bool isLight = _settings.ThemeMode == "Light" || (_settings.ThemeMode == "System" && IsSystemLightTheme());
+        bool isDark = !isLight;
+
+        // Update DWM title bar dark/light mode
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int darkAttr = isDark ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, 20, ref darkAttr, sizeof(int));
+            }
+        }
+        catch { }
+
+        // Update root backdrop & text polarity
+        if (RootGrid != null)
+        {
+            RootGrid.Background = isDark
+                ? new LinearGradientBrush(Color.FromRgb(0x09, 0x0C, 0x12), Color.FromRgb(0x12, 0x0E, 0x24), 45)
+                : new LinearGradientBrush(Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), 45);
+        }
+        Foreground = new SolidColorBrush(isDark ? Color.FromRgb(0xF1, 0xF5, 0xF9) : Color.FromRgb(0x0F, 0x17, 0x2A));
 
         bool glass = _settings.LiquidGlass && !_settings.ReduceDynamicBlur;
         bool useShadows = glass && !_settings.BetterGlassPerf;
@@ -595,20 +633,33 @@ public partial class MainWindow : Window
         AmbientCanvas.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
 
         System.Windows.Media.Brush navBrush = glass
-            ? new LinearGradientBrush(Color.FromArgb(0x99, 0x1A, 0x24, 0x38), Color.FromArgb(0xAA, 0x12, 0x1A, 0x2B), 45)
-            : new SolidColorBrush(Color.FromRgb(0x14, 0x19, 0x23));
+            ? (isDark
+                ? new LinearGradientBrush(Color.FromArgb(0x99, 0x1A, 0x24, 0x38), Color.FromArgb(0xAA, 0x12, 0x1A, 0x2B), 45)
+                : new LinearGradientBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xCC, 0xE2, 0xE8, 0xF0), 45))
+            : new SolidColorBrush(isDark ? Color.FromRgb(0x14, 0x19, 0x23) : Colors.White);
         FloatingNavPill.Background = navBrush;
-        FloatingNavPill.BorderBrush = new SolidColorBrush(glass ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-        FloatingNavPill.Effect = useShadows ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 4, Opacity = 0.45 } : null;
+        FloatingNavPill.BorderBrush = new SolidColorBrush(
+            isDark
+                ? (glass ? Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                : Color.FromArgb(0x33, 0x0F, 0x17, 0x2A));
+        FloatingNavPill.Effect = useShadows ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 4, Opacity = isDark ? 0.45 : 0.16 } : null;
 
         System.Windows.Media.Brush miniBrush = glass
-            ? new LinearGradientBrush(Color.FromArgb(0x9E, 0x1E, 0x2B, 0x42), Color.FromArgb(0xB0, 0x11, 0x19, 0x28), 45)
-            : new SolidColorBrush(Color.FromRgb(0x14, 0x19, 0x23));
+            ? (isDark
+                ? new LinearGradientBrush(Color.FromArgb(0x9E, 0x1E, 0x2B, 0x42), Color.FromArgb(0xB0, 0x11, 0x19, 0x28), 45)
+                : new LinearGradientBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF), Color.FromArgb(0xCC, 0xE2, 0xE8, 0xF0), 45))
+            : new SolidColorBrush(isDark ? Color.FromRgb(0x14, 0x19, 0x23) : Colors.White);
         MiniPlayerBar.Background = miniBrush;
-        MiniPlayerBar.BorderBrush = new SolidColorBrush(glass ? Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-        MiniPlayerBar.Effect = useShadows ? new DropShadowEffect { Color = Color.FromRgb(0x38, 0xBD, 0xF8), BlurRadius = 24, ShadowDepth = 0, Opacity = 0.22 } : null;
+        MiniPlayerBar.BorderBrush = new SolidColorBrush(
+            isDark
+                ? (glass ? Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF))
+                : Color.FromArgb(0x33, 0x0F, 0x17, 0x2A));
+        MiniPlayerBar.Effect = useShadows ? new DropShadowEffect { Color = Color.FromRgb(0x38, 0xBD, 0xF8), BlurRadius = 24, ShadowDepth = 0, Opacity = isDark ? 0.22 : 0.14 } : null;
 
-        var cardBrush = new SolidColorBrush(glass ? Color.FromArgb(0x99, 0x14, 0x1C, 0x2B) : Color.FromRgb(0x14, 0x19, 0x23));
+        var cardBrush = new SolidColorBrush(
+            isDark
+                ? (glass ? Color.FromArgb(0x99, 0x14, 0x1C, 0x2B) : Color.FromRgb(0x14, 0x19, 0x23))
+                : (glass ? Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF) : Colors.White));
         if (SettingsCardLeft != null) SettingsCardLeft.Background = cardBrush;
         if (SettingsCardRight != null) SettingsCardRight.Background = cardBrush;
         if (NavGlassLens != null) NavGlassLens.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
