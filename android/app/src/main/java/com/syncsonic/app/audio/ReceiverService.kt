@@ -49,6 +49,19 @@ class ReceiverService : Service() {
         @Volatile
         private var activeInstance: ReceiverService? = null
 
+        @Volatile
+        private var selectedOutputIds: Set<Int> = emptySet()
+
+        @Volatile
+        private var outputConfigVersion: Int = 0
+
+        fun setSelectedOutputDeviceIds(ids: Set<Int>) {
+            selectedOutputIds = ids.toSet()
+            outputConfigVersion++
+        }
+
+        fun getSelectedOutputDeviceIds(): Set<Int> = selectedOutputIds
+
         fun updateListenerProfile(
             volume: Float,
             delayMs: Float,
@@ -262,35 +275,69 @@ class ReceiverService : Service() {
                 AudioFormat.CHANNEL_OUT_STEREO,
                 AudioFormat.ENCODING_PCM_16BIT
             )
-            val trackBuilder = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build()
-                )
-                .setBufferSizeInBytes(maxOf(minBuf, frameSamples * 4 * 4))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+
+            fun buildTrack(preferredDeviceId: Int?): AudioTrack {
+                val trackBuilder = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(maxOf(minBuf, frameSamples * 4 * 4))
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    trackBuilder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                }
+                val t = trackBuilder.build()
+                if (preferredDeviceId != null) {
+                    val dev = DeviceInfoHelper.findOutputDeviceById(this@ReceiverService, preferredDeviceId)
+                    if (dev != null) {
+                        t.setPreferredDevice(dev)
+                    }
+                }
+                t.play()
+                return t
             }
-            val track = trackBuilder.build()
-            track.play()
+
+            fun openSelectedTracks(): List<AudioTrack> {
+                val ids = selectedOutputIds
+                if (ids.isEmpty()) return listOf(buildTrack(null))
+                return ids.mapNotNull { id -> runCatching { buildTrack(id) }.getOrNull() }
+                    .ifEmpty { listOf(buildTrack(null)) }
+            }
+
+            fun releaseTracks(list: List<AudioTrack>) {
+                list.forEach { t ->
+                    runCatching { t.stop() }
+                    runCatching { t.release() }
+                }
+            }
+
+            var appliedVersion = outputConfigVersion
+            var tracks = openSelectedTracks()
 
             val pcm = ShortArray(frameSamples * 2)
             var uiTick = 0
             try {
                 while (connected.get()) {
+                    if (appliedVersion != outputConfigVersion) {
+                        appliedVersion = outputConfigVersion
+                        releaseTracks(tracks)
+                        tracks = openSelectedTracks()
+                    }
                     val localUs = System.nanoTime() / 1000L
                     NativeEngine.nativePullAudio(nativePtr, pcm, frameSamples, localUs)
-                    track.write(pcm, 0, pcm.size)
+                    for (t in tracks) {
+                        t.write(pcm, 0, pcm.size)
+                    }
 
                     if (++uiTick % 8 == 0) {
                         val stats = NativeEngine.nativeGetStats(nativePtr)
@@ -304,8 +351,7 @@ class ReceiverService : Service() {
                     }
                 }
             } finally {
-                track.stop()
-                track.release()
+                releaseTracks(tracks)
             }
         }.apply {
             name = "SyncSonicAudioPlay"

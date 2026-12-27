@@ -86,6 +86,12 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private val _route = MutableStateFlow(DeviceInfoHelper.inspectOutputRoute(app))
     val route: StateFlow<OutputRouteSummary> = _route.asStateFlow()
 
+    private val _outputDevices = MutableStateFlow(DeviceInfoHelper.listOutputDevices(app))
+    val outputDevices: StateFlow<List<OutputDeviceOption>> = _outputDevices.asStateFlow()
+
+    private val _selectedOutputIds = MutableStateFlow<Set<Int>>(emptySet())
+    val selectedOutputIds: StateFlow<Set<Int>> = _selectedOutputIds.asStateFlow()
+
     private val _calibration = MutableStateFlow(CalibrationUiState())
     val calibration: StateFlow<CalibrationUiState> = _calibration.asStateFlow()
 
@@ -108,6 +114,7 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             action = ReceiverService.ACTION_START_DISCOVERY
         }
         app.startService(intent)
+        refreshOutputRoute()
         checkForUpdate(autoPopup = true)
         loadHomeFeed()
         loadRadioStations(reset = true)
@@ -389,7 +396,26 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshOutputRoute() {
-        _route.value = DeviceInfoHelper.inspectOutputRoute(getApplication())
+        val ctx = getApplication<Application>()
+        _route.value = DeviceInfoHelper.inspectOutputRoute(ctx)
+        val devices = DeviceInfoHelper.listOutputDevices(ctx)
+        _outputDevices.value = devices
+        val validIds = devices.map { it.id }.toSet()
+        val kept = _selectedOutputIds.value.intersect(validIds)
+        val next = if (kept.isNotEmpty()) kept else devices.firstOrNull()?.let { setOf(it.id) } ?: emptySet()
+        _selectedOutputIds.value = next
+        ReceiverService.setSelectedOutputDeviceIds(next)
+    }
+
+    fun toggleOutputDevice(id: Int) {
+        val current = _selectedOutputIds.value
+        val next = if (current.contains(id)) {
+            if (current.size > 1) current - id else current // keep at least 1 active
+        } else {
+            current + id
+        }
+        _selectedOutputIds.value = next
+        ReceiverService.setSelectedOutputDeviceIds(next)
     }
 
     fun joinRoom(hostIp: String, pin: String, audioPort: Int = SyncProtocol.DEFAULT_AUDIO_PORT) {

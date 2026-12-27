@@ -36,6 +36,8 @@ fun SettingsAndMultiEarSheet(
     val cal by vm.calibration.collectAsState()
     val app by vm.appearance.collectAsState()
     val updateInfo by vm.updateInfo.collectAsState()
+    val outputDevices by vm.outputDevices.collectAsState()
+    val selectedOutputIds by vm.selectedOutputIds.collectAsState()
 
     var sectionTab by remember(initialSectionTab) { mutableIntStateOf(initialSectionTab) } // 0 = Every Ear, 1 = Settings & Appearance
     var manualIp by remember { mutableStateOf("192.168.1.") }
@@ -83,6 +85,95 @@ fun SettingsAndMultiEarSheet(
             Spacer(Modifier.height(14.dp))
 
             if (sectionTab == 0) {
+                GlassSettingsCard("Audio Outputs on This Device (Phone / Earphones)") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Select Phone Speaker, your connected Earphones, or both.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        OutlinedButton(
+                            onClick = { vm.refreshOutputRoute() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text("Refresh", fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (outputDevices.isEmpty()) {
+                        Text("No audio outputs detected. Tap Refresh.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    } else {
+                        outputDevices.forEach { dev ->
+                            val selected = selectedOutputIds.contains(dev.id)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .background(
+                                        if (selected) Color(0x2638BDF8) else Color(0x14FFFFFF),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) Color(0xFF38BDF8) else Color(0x28FFFFFF),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { vm.toggleOutputDevice(dev.id) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = selected,
+                                    onCheckedChange = { vm.toggleOutputDevice(dev.id) }
+                                )
+                                Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                                    Text(
+                                        dev.name,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        if (selected) "Active output" else "Tap to enable",
+                                        color = if (selected) Color(0xFF3FB950) else Color(0xFF94A3B8),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .background(
+                                            if (dev.isBluetooth) Color(0x3338BDF8) else Color(0x22FFFFFF),
+                                            RoundedCornerShape(6.dp)
+                                        )
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        dev.badge,
+                                        color = if (dev.isBluetooth) Color(0xFF38BDF8) else Color(0xFFE2E8F0),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (selectedOutputIds.size > 1) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Note: On some Android phones the OS limits a single device to 1 local sink at a time. When listening over a Wi-Fi Room, every connected phone/tablet/laptop plays together.",
+                            color = Color(0xFFF0883E),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
                 GlassSettingsCard("Broadcast In-App Music to All Earphones") {
                     Text(
                         "Stream the music playing inside SyncSonic (or external apps) synchronously to nearby phones and PCs over Wi-Fi / Hotspot.",
