@@ -16,10 +16,19 @@ jobs:
         with:
           dotnet-version: '9.0.x'
       - name: Configure & Build Native Engine
+        shell: powershell
         run: |
           cmake -S windows/engine -B windows/engine/build -G "MinGW Makefiles" -DCMAKE_CXX_COMPILER=g++
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build windows/engine/build -j 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bad = objdump -p windows\engine\build\syncsonic_engine.dll | Select-String -Pattern "libwinpthread|libstdc\+\+|libgcc_s"
+          if ($bad) {
+            Write-Error "syncsonic_engine.dll has dynamic MinGW runtime dependencies:`n$bad"
+            exit 1
+          }
           ctest --test-dir windows/engine/build --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish Compressed Standalone Windows .exe
         run: |
           dotnet publish windows/app/SyncSonic.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/win-compressed

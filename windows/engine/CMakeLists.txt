@@ -41,7 +41,7 @@ target_link_libraries(syncsonic_engine PUBLIC
     syncsonic_core
 )
 if(MINGW)
-    target_link_options(syncsonic_engine PRIVATE -static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+    target_link_options(syncsonic_engine PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 # Prevent lib prefix on MinGW so DLL is syncsonic_engine.dll
 set_target_properties(syncsonic_engine PROPERTIES PREFIX "")

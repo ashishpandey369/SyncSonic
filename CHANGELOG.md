@@ -2,6 +2,15 @@
 
 All releases from **`v1.3.5`** onward are **Stable** builds.
 
+## v1.4.0 — Stable
+**Fixed (Critical Compatibility Fix):**
+- **Fixed crash on other Windows laptops (`libwinpthread-1.dll` missing):** Changed MinGW link options in `windows/engine/CMakeLists.txt` to `-static -static-libgcc -static-libstdc++` so `syncsonic_engine.dll` no longer requires external MinGW runtime DLLs (`libwinpthread-1.dll`, `libstdc++-6.dll`, `libgcc_s_seh-1.dll`) that aren't present on clean Windows 10/11 PCs.
+- Added an automated `objdump -p` check in GitHub Actions (`.github/workflows/build.yml`) to fail the build if any dynamic MinGW runtime DLL dependency ever reappears.
+- Bumped versions to Windows `1.4.0.0` / Android `1.4.0` (`versionCode 16`).
+
+**Removed:**
+- Removed dynamic runtime dependency on `libwinpthread-1.dll`.
+
 ## v1.3.9 — Stable
 **Added:**
 - **Auto-resume Android APK install after granting permission:** Added a `LifecycleEventObserver` (`ON_RESUME`) that automatically triggers the downloaded APK installer the moment you return from **"Install unknown apps"** settings.
