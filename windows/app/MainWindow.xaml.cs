@@ -81,11 +81,30 @@ public partial class MainWindow : Window
         CodecCombo.SelectedIndex = Math.Clamp(_settings.CodecIndex, 0, 1);
 
         _suppressEvents = true;
+        ThemeModeCombo.SelectedIndex = _settings.ThemeMode switch { "System" => 0, "Light" => 1, _ => 2 };
+        FontStyleCombo.SelectedIndex = _settings.FontStyle switch { "Clean Sans" => 1, "Rounded" => 2, "Monospace" => 3, _ => 0 };
+        ReduceAnimCheck.IsChecked = _settings.ReduceAnimation;
+        ReduceBlurCheck.IsChecked = _settings.ReduceDynamicBlur;
+        DisableBlendCheck.IsChecked = _settings.DisableBlendEffects;
         GlassCheck.IsChecked = _settings.LiquidGlass;
         PerfGlassCheck.IsChecked = _settings.BetterGlassPerf;
-        ReduceBlurCheck.IsChecked = _settings.ReduceDynamicBlur;
-        ReduceAnimCheck.IsChecked = _settings.ReduceAnimation;
+        ProgressiveBlurCheck.IsChecked = _settings.ProgressiveBlur;
+        FullScreenCoverCheck.IsChecked = _settings.FullScreenCoverArt;
+        Cover43Check.IsChecked = _settings.CoverArt43;
+        FullAlbumCoverCheck.IsChecked = _settings.FullScreenAlbumCover;
+        ShowTotalDurCheck.IsChecked = _settings.ShowTotalDuration;
+        PlayerThemeCombo.SelectedIndex = _settings.PlayerTheme switch { "Legacy" => 1, "Simple" => 2, _ => 0 };
+        AnimatedCoverCheck.IsChecked = _settings.AnimatedCoverArt;
+        DisableArtistVideoCheck.IsChecked = _settings.DisableArtistLoopingVideo;
+        AnimatedCellularCheck.IsChecked = _settings.AnimatedCoverCellular;
+        ArtistSignaturesCheck.IsChecked = _settings.ArtistSignatures;
+        HideLyricsPreviewCheck.IsChecked = _settings.HideLyricsPreview;
         BlurLyricsCheck.IsChecked = _settings.BlurUnfocusedLyrics;
+        LyricsSourcesCombo.SelectedIndex = _settings.LyricsSources.Contains("Embedded") ? 1 : 0;
+        TranslationLangCombo.SelectedIndex = _settings.TranslationLanguage switch
+        {
+            "English" => 1, "Hindi" => 2, "Spanish" => 3, "French" => 4, "Japanese" => 5, "Korean" => 6, _ => 0
+        };
         MinimizeToTrayCheck.IsChecked = _settings.MinimizeToTray;
         _suppressEvents = false;
 
@@ -116,6 +135,7 @@ public partial class MainWindow : Window
         {
             EnableDarkWindowFrame();
             ApplyAppearanceEffects();
+            Dispatcher.BeginInvoke(new Action(() => MoveNavGlassLens(0, animate: false)), DispatcherPriority.Loaded);
             await LoadHomeFeedAsync();
             await LoadRadioAsync(reset: true);
             await CheckForUpdatesOnStartupAsync();
@@ -336,9 +356,13 @@ public partial class MainWindow : Window
         for (int i = 0; i < navBtns.Length; i++)
         {
             bool active = i == tab;
-            navBtns[i].Background = active ? new SolidColorBrush(Color.FromArgb(0x38, 0x38, 0xBD, 0xF8)) : Brushes.Transparent;
+            navBtns[i].Background = Brushes.Transparent;
             navBtns[i].Foreground = active ? Brushes.White : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
             navBtns[i].FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
+        }
+        if (tab >= 0 && tab < navBtns.Length)
+        {
+            MoveNavGlassLens(tab, animate: !_settings.ReduceAnimation);
         }
     }
 
@@ -473,17 +497,73 @@ public partial class MainWindow : Window
         foreach (var r in rTask.Result) SearchRadios.Add(r);
     }
 
+    private void MoveNavGlassLens(int tabIndex, bool animate)
+    {
+        if (NavGlassLens == null || NavButtonsPanel == null) return;
+        var navBtns = new[] { NavHomeBtn, NavExploreBtn, NavRadioBtn, NavLibraryBtn, NavSearchBtn };
+        if (tabIndex < 0 || tabIndex >= navBtns.Length) return;
+        var btn = navBtns[tabIndex];
+        try
+        {
+            var pt = btn.TranslatePoint(new System.Windows.Point(0, 0), NavButtonsPanel);
+            double targetX = pt.X;
+            double targetW = Math.Max(48, btn.ActualWidth);
+            if (animate)
+            {
+                var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                NavLensTransform.BeginAnimation(TranslateTransform.XProperty,
+                    new DoubleAnimation(targetX, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+                NavGlassLens.BeginAnimation(WidthProperty,
+                    new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease });
+            }
+            else
+            {
+                NavLensTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                NavGlassLens.BeginAnimation(WidthProperty, null);
+                NavLensTransform.X = targetX;
+                NavGlassLens.Width = targetW;
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private void SaveSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.ThemeMode = (ThemeModeCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Dark";
+        _settings.FontStyle = (FontStyleCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Default";
+        _settings.ReduceAnimation = ReduceAnimCheck.IsChecked == true;
+        _settings.ReduceDynamicBlur = ReduceBlurCheck.IsChecked == true;
+        _settings.DisableBlendEffects = DisableBlendCheck.IsChecked == true;
+        _settings.LiquidGlass = GlassCheck.IsChecked == true;
+        _settings.BetterGlassPerf = PerfGlassCheck.IsChecked == true;
+        _settings.ProgressiveBlur = ProgressiveBlurCheck.IsChecked == true;
+        _settings.FullScreenCoverArt = FullScreenCoverCheck.IsChecked == true;
+        _settings.CoverArt43 = Cover43Check.IsChecked == true;
+        _settings.FullScreenAlbumCover = FullAlbumCoverCheck.IsChecked == true;
+        _settings.ShowTotalDuration = ShowTotalDurCheck.IsChecked == true;
+        _settings.PlayerTheme = (PlayerThemeCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Default";
+        _settings.AnimatedCoverArt = AnimatedCoverCheck.IsChecked == true;
+        _settings.DisableArtistLoopingVideo = DisableArtistVideoCheck.IsChecked == true;
+        _settings.AnimatedCoverCellular = AnimatedCellularCheck.IsChecked == true;
+        _settings.ArtistSignatures = ArtistSignaturesCheck.IsChecked == true;
+        _settings.HideLyricsPreview = HideLyricsPreviewCheck.IsChecked == true;
+        _settings.BlurUnfocusedLyrics = BlurLyricsCheck.IsChecked == true;
+        _settings.LyricsSources = (LyricsSourcesCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "LRCLIB (Synced)";
+        _settings.TranslationLanguage = (TranslationLangCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Follows app language";
+        _settings.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+
+        SaveCurrentSettings();
+        ApplyAppearanceEffects();
+
+        SaveSettingsBtn.Content = "✓ Saved!";
+        Task.Delay(1600).ContinueWith(_ => Dispatcher.Invoke(() => SaveSettingsBtn.Content = "Save Settings"));
+    }
+
     private void AppearanceToggle_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressEvents || _settings == null) return;
-        if (GlassCheck == null || PerfGlassCheck == null || ReduceBlurCheck == null ||
-            ReduceAnimCheck == null || BlurLyricsCheck == null || MinimizeToTrayCheck == null) return;
-        _settings.LiquidGlass = GlassCheck.IsChecked == true;
-        _settings.BetterGlassPerf = PerfGlassCheck.IsChecked == true;
-        _settings.ReduceDynamicBlur = ReduceBlurCheck.IsChecked == true;
-        _settings.ReduceAnimation = ReduceAnimCheck.IsChecked == true;
-        _settings.BlurUnfocusedLyrics = BlurLyricsCheck.IsChecked == true;
-        _settings.MinimizeToTray = MinimizeToTrayCheck.IsChecked == true;
         ApplyAppearanceEffects();
         ScheduleSettingsSave();
     }
@@ -531,6 +611,16 @@ public partial class MainWindow : Window
         var cardBrush = new SolidColorBrush(glass ? Color.FromArgb(0x99, 0x14, 0x1C, 0x2B) : Color.FromRgb(0x14, 0x19, 0x23));
         if (SettingsCardLeft != null) SettingsCardLeft.Background = cardBrush;
         if (SettingsCardRight != null) SettingsCardRight.Background = cardBrush;
+        if (NavGlassLens != null) NavGlassLens.Visibility = glass ? Visibility.Visible : Visibility.Collapsed;
+
+        // Apply Font preference across window
+        FontFamily = _settings.FontStyle switch
+        {
+            "Rounded" => new System.Windows.Media.FontFamily("Segoe UI Variable, Segoe UI"),
+            "Monospace" => new System.Windows.Media.FontFamily("Cascadia Code, Consolas"),
+            "Clean Sans" => new System.Windows.Media.FontFamily("Segoe UI"),
+            _ => new System.Windows.Media.FontFamily("Segoe UI Variable, Segoe UI")
+        };
 
         if (animate)
         {

@@ -526,35 +526,35 @@ fun SyncSonicScreen(
             ) {
                 val itemWidthPx = barWidthPx.toFloat() / navItems.size.toFloat()
                 val itemWidthDp = with(density) { itemWidthPx.toDp() }
-                // Draggable / spring-animated Liquid Glass Magnifying Lens
+                // Draggable / spring-animated Liquid Glass Magnifying Lens (matching specular rim)
                 Box(
                     modifier = Modifier
                         .offset {
                             IntOffset(x = (animatedIndex * itemWidthPx).roundToInt(), y = 0)
                         }
                         .width(itemWidthDp)
-                        .height(52.dp)
+                        .height(54.dp)
                         .graphicsLayer {
                             scaleX = lensScale
                             scaleY = lensScale
                         }
                         .padding(horizontal = 2.dp)
-                        .clip(RoundedCornerShape(26.dp))
+                        .clip(RoundedCornerShape(27.dp))
                         .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(if (dragging) 0x55FFFFFF else 0x30FFFFFF),
-                                    Color(if (dragging) 0x3338BDF8 else 0x2238BDF8),
-                                    Color(if (dragging) 0x44FFFFFF else 0x18FFFFFF)
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(if (dragging) 0x80FFFFFF else 0x52FFFFFF),
+                                    Color(if (dragging) 0x4438BDF8 else 0x2638BDF8),
+                                    Color(if (dragging) 0x33FFFFFF else 0x16FFFFFF)
                                 )
                             )
                         )
                         .border(
-                            width = if (dragging) 1.5.dp else 1.dp,
+                            width = if (dragging) 2.dp else 1.3.dp,
                             brush = Brush.verticalGradient(
-                                listOf(Color(0xBBFFFFFF), Color(0x5538BDF8), Color(0x66FFFFFF))
+                                listOf(Color(0xEEFFFFFF), Color(0x6638BDF8), Color(0xAAFFFFFF))
                             ),
-                            shape = RoundedCornerShape(26.dp)
+                            shape = RoundedCornerShape(27.dp)
                         )
                 )
 

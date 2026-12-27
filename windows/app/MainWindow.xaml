@@ -200,13 +200,36 @@
                     <Border.Effect>
                         <DropShadowEffect Color="#000000" BlurRadius="22" ShadowDepth="4" Opacity="0.45"/>
                     </Border.Effect>
-                    <StackPanel Orientation="Horizontal">
-                        <Button x:Name="NavHomeBtn" Content="Home" Style="{StaticResource PillBtn}" Padding="14,6" Background="#3338BDF8" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12" Click="NavTab_Click" Tag="0"/>
-                        <Button x:Name="NavExploreBtn" Content="Explore" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="1"/>
-                        <Button x:Name="NavRadioBtn" Content="Radio (40k+)" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="2"/>
-                        <Button x:Name="NavLibraryBtn" Content="Library" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="3"/>
-                        <Button x:Name="NavSearchBtn" Content="Search" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="4"/>
-                    </StackPanel>
+                    <Grid>
+                        <!-- Gliding Liquid Glass Magnifying Lens Pill -->
+                        <Border x:Name="NavGlassLens" HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                                Width="78" CornerRadius="18" BorderThickness="1.2" IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="NavLensTransform" X="0"/>
+                            </Border.RenderTransform>
+                            <Border.BorderBrush>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#CCFFFFFF" Offset="0"/>
+                                    <GradientStop Color="#5538BDF8" Offset="0.5"/>
+                                    <GradientStop Color="#88FFFFFF" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.BorderBrush>
+                            <Border.Background>
+                                <RadialGradientBrush Center="0.5,0.28" RadiusX="0.7" RadiusY="0.8">
+                                    <GradientStop Color="#66FFFFFF" Offset="0"/>
+                                    <GradientStop Color="#3838BDF8" Offset="0.55"/>
+                                    <GradientStop Color="#22FFFFFF" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <StackPanel x:Name="NavButtonsPanel" Orientation="Horizontal">
+                            <Button x:Name="NavHomeBtn" Content="Home" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#FFFFFF" FontWeight="Bold" FontSize="12" Click="NavTab_Click" Tag="0"/>
+                            <Button x:Name="NavExploreBtn" Content="Explore" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="1"/>
+                            <Button x:Name="NavRadioBtn" Content="Radio (40k+)" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="2"/>
+                            <Button x:Name="NavLibraryBtn" Content="Library" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="3"/>
+                            <Button x:Name="NavSearchBtn" Content="Search" Style="{StaticResource PillBtn}" Padding="14,6" Background="Transparent" Foreground="#94A3B8" FontSize="12" Click="NavTab_Click" Tag="4"/>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <!-- Right Pills: Version, Live Status, Every Ear Settings -->
@@ -216,7 +239,7 @@
                             ToolTip="Click to check or install updates">
                         <StackPanel Orientation="Horizontal">
                             <Ellipse x:Name="VersionDot" Width="7" Height="7" Fill="#3FB950" Margin="0,0,5,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.5 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
+                            <TextBlock x:Name="VersionBadgeTxt" Text="v1.3.6 • Latest" FontSize="10.5" FontWeight="SemiBold" Foreground="#3FB950"/>
                         </StackPanel>
                     </Button>
                     <Border x:Name="StatusPill" Background="#1F2937" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="14" Padding="9,4" Margin="0,2,6,2">
@@ -505,9 +528,10 @@
                     <StackPanel MaxWidth="920">
                         <DockPanel Margin="0,0,0,14">
                             <Button Content="← Back" Style="{StaticResource SecondaryBtn}" DockPanel.Dock="Left" Padding="12,5" Margin="0,0,12,0" Click="NavTab_Click" Tag="0"/>
+                            <Button x:Name="SaveSettingsBtn" Content="Save Settings" Style="{StaticResource PrimaryBtn}" DockPanel.Dock="Right" Padding="18,6" Click="SaveSettingsBtn_Click"/>
                             <StackPanel>
                                 <TextBlock Text="Settings" FontSize="22" FontWeight="Bold" Foreground="#FFFFFF"/>
-                                <TextBlock Text="Manage app behavior, music languages, glass effects, and updates" FontSize="12" Foreground="#94A3B8"/>
+                                <TextBlock Text="All Appearance, Glass, Lyrics, Language &amp; Behavior options — click Save Settings to apply &amp; persist" FontSize="12" Foreground="#94A3B8"/>
                             </StackPanel>
                         </DockPanel>
 
@@ -518,33 +542,89 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
 
-                            <!-- Left Card: Appearance & Glass -->
+                            <!-- Left Card: Appearance, Theme & Glass -->
                             <Border x:Name="SettingsCardLeft" Grid.Column="0" Background="#99141C2B" BorderBrush="#3CFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16">
                                 <StackPanel>
-                                    <TextBlock Text="Appearance &amp; Liquid Glass" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
-                                    <CheckBox x:Name="GlassCheck" Content="Liquid Glass Panels" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,8" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
-                                    <CheckBox x:Name="PerfGlassCheck" Content="Better Performance for Glass" Foreground="#F1F5F9" Margin="0,0,0,8" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
-                                    <CheckBox x:Name="ReduceBlurCheck" Content="Reduce Dynamic Blur" Foreground="#F1F5F9" Margin="0,0,0,8" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
-                                    <CheckBox x:Name="ReduceAnimCheck" Content="Reduce Animation" Foreground="#F1F5F9" Margin="0,0,0,8" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
-                                    <CheckBox x:Name="BlurLyricsCheck" Content="Blur Unfocused Lyrics" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,14" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
+                                    <TextBlock Text="Appearance" FontSize="15.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,10"/>
 
-                                    <TextBlock Text="Music Languages" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
-                                    <TextBlock x:Name="ActiveLanguagesTxt" Text="English, Hindi" Foreground="#38BDF8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <Button Content="Modify Music Languages" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Padding="14,6" Click="OpenLanguagePicker_Click"/>
+                                    <TextBlock Text="Theme" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="ThemeModeCombo" Height="28" Margin="0,0,0,8" SelectedIndex="2">
+                                        <ComboBoxItem Content="System"/>
+                                        <ComboBoxItem Content="Light"/>
+                                        <ComboBoxItem Content="Dark"/>
+                                    </ComboBox>
+
+                                    <TextBlock Text="Font" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="FontStyleCombo" Height="28" Margin="0,0,0,10" SelectedIndex="0">
+                                        <ComboBoxItem Content="Default"/>
+                                        <ComboBoxItem Content="Clean Sans"/>
+                                        <ComboBoxItem Content="Rounded"/>
+                                        <ComboBoxItem Content="Monospace"/>
+                                    </ComboBox>
+
+                                    <CheckBox x:Name="ReduceAnimCheck" Content="Reduce animation" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="ReduceBlurCheck" Content="Reduce dynamic blur" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="DisableBlendCheck" Content="Disable blend effects" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="GlassCheck" Content="Liquid Glass (magnifying nav &amp; frosted panels)" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="PerfGlassCheck" Content="Better Performance for Glass" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="ProgressiveBlurCheck" Content="Progressive Blur" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,10"/>
+
+                                    <CheckBox x:Name="FullScreenCoverCheck" Content="Full-screen cover art" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="Cover43Check" Content="4:3 cover art" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="FullAlbumCoverCheck" Content="Full-screen album/playlist cover" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="ShowTotalDurCheck" Content="Show total duration" Foreground="#F1F5F9" Margin="0,0,0,6"/>
                                 </StackPanel>
                             </Border>
 
-                            <!-- Right Card: App Behavior & Updates -->
+                            <!-- Right Card: Player, Lyrics, Languages, Behavior & Updates -->
                             <Border x:Name="SettingsCardRight" Grid.Column="2" Background="#99141C2B" BorderBrush="#3CFFFFFF" BorderThickness="1" CornerRadius="14" Padding="16">
                                 <StackPanel>
-                                    <TextBlock Text="Window &amp; Background Behavior" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
-                                    <CheckBox x:Name="MinimizeToTrayCheck" Content="Keep running in system tray when clicking X" IsChecked="False" Foreground="#F1F5F9" Margin="0,0,0,4" Checked="AppearanceToggle_Changed" Unchecked="AppearanceToggle_Changed"/>
-                                    <TextBlock Text="Off by default: clicking the X button completely shuts down SyncSonic and stops all background audio." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,16"/>
+                                    <TextBlock Text="Player &amp; Artwork" FontSize="15.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
 
-                                    <TextBlock Text="Updates &amp; Help" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Player theme" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="PlayerThemeCombo" Height="28" Margin="0,0,0,10" SelectedIndex="0">
+                                        <ComboBoxItem Content="Default"/>
+                                        <ComboBoxItem Content="Legacy"/>
+                                        <ComboBoxItem Content="Simple"/>
+                                    </ComboBox>
+
+                                    <CheckBox x:Name="AnimatedCoverCheck" Content="Animated cover art" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="DisableArtistVideoCheck" Content="Disable artist's looping video" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="AnimatedCellularCheck" Content="Play animated cover over cellular" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="ArtistSignaturesCheck" Content="Artist signatures" Foreground="#F1F5F9" Margin="0,0,0,10"/>
+
+                                    <TextBlock Text="Lyrics" FontSize="15.5" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="HideLyricsPreviewCheck" Content="Hide Lyrics Preview" Foreground="#F1F5F9" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="BlurLyricsCheck" Content="Blur unfocused lyrics" IsChecked="True" Foreground="#F1F5F9" Margin="0,0,0,8"/>
+
+                                    <TextBlock Text="Lyrics sources" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="LyricsSourcesCombo" Height="28" Margin="0,0,0,8" SelectedIndex="0">
+                                        <ComboBoxItem Content="LRCLIB (Synced)"/>
+                                        <ComboBoxItem Content="LRCLIB + Embedded LRC"/>
+                                    </ComboBox>
+
+                                    <TextBlock Text="Translation language" FontSize="12" Foreground="#94A3B8" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="TranslationLangCombo" Height="28" Margin="0,0,0,12" SelectedIndex="0">
+                                        <ComboBoxItem Content="Follows app language"/>
+                                        <ComboBoxItem Content="English"/>
+                                        <ComboBoxItem Content="Hindi"/>
+                                        <ComboBoxItem Content="Spanish"/>
+                                        <ComboBoxItem Content="French"/>
+                                        <ComboBoxItem Content="Japanese"/>
+                                        <ComboBoxItem Content="Korean"/>
+                                    </ComboBox>
+
+                                    <TextBlock Text="Music Languages" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="ActiveLanguagesTxt" Text="English, Hindi" Foreground="#38BDF8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                    <Button Content="Modify Music Languages" Style="{StaticResource SecondaryBtn}" HorizontalAlignment="Left" Padding="14,5" Margin="0,0,0,12" Click="OpenLanguagePicker_Click"/>
+
+                                    <TextBlock Text="Window &amp; Background Behavior" FontSize="15" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6"/>
+                                    <CheckBox x:Name="MinimizeToTrayCheck" Content="Keep running in system tray when clicking X" IsChecked="False" Foreground="#F1F5F9" Margin="0,0,0,4"/>
+                                    <TextBlock Text="Off by default: clicking X shuts down SyncSonic completely." FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="Check for Updates" Style="{StaticResource AccentBtn}" Padding="14,6" Margin="0,0,8,0" Click="VersionBadgeBtn_Click"/>
-                                        <Button Content="Connectivity Guide" Style="{StaticResource SecondaryBtn}" Padding="14,6" Click="GuideBtn_Click"/>
+                                        <Button Content="Check for Updates" Style="{StaticResource AccentBtn}" Padding="12,5" Margin="0,0,8,0" Click="VersionBadgeBtn_Click"/>
+                                        <Button Content="Connectivity Guide" Style="{StaticResource SecondaryBtn}" Padding="12,5" Click="GuideBtn_Click"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

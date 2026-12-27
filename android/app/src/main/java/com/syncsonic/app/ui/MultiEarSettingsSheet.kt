@@ -467,6 +467,15 @@ fun SettingsAndMultiEarSheet(
                     SettingsSwitchRow("Play animated cover over cellular", "Allow looping motion sleeves on mobile data", app.animatedCoverCellular) {
                         vm.updateAppearance { s -> s.copy(animatedCoverCellular = it) }
                     }
+                    SettingsCycleRow(
+                        title = "Set up Spotify Canvas",
+                        subtitle = app.spotifyCanvasNote,
+                        value = "Info"
+                    ) {
+                        vm.updateAppearance { s ->
+                            s.copy(spotifyCanvasNote = "Optional motion canvas (requires personal API key)")
+                        }
+                    }
                     SettingsSwitchRow("Artist signatures", "Shows a stylized artist wordmark when available", app.artistSignatures) {
                         vm.updateAppearance { s -> s.copy(artistSignatures = it) }
                     }

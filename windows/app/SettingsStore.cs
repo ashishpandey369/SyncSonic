@@ -27,11 +27,26 @@ public sealed class AppSettings
     public bool HasSelectedLanguages { get; set; }
     public List<string> PreferredLanguages { get; set; } = new() { "English", "Hindi" };
     public string ThemeMode { get; set; } = "Dark";
+    public string FontStyle { get; set; } = "Default";
+    public bool ReduceAnimation { get; set; }
+    public bool ReduceDynamicBlur { get; set; }
+    public bool DisableBlendEffects { get; set; }
     public bool LiquidGlass { get; set; } = true;
     public bool BetterGlassPerf { get; set; }
-    public bool ReduceDynamicBlur { get; set; }
-    public bool ReduceAnimation { get; set; }
+    public bool ProgressiveBlur { get; set; } = true;
+    public bool FullScreenCoverArt { get; set; } = true;
+    public bool CoverArt43 { get; set; }
+    public bool FullScreenAlbumCover { get; set; }
+    public bool ShowTotalDuration { get; set; }
+    public string PlayerTheme { get; set; } = "Default";
+    public bool AnimatedCoverArt { get; set; } = true;
+    public bool DisableArtistLoopingVideo { get; set; }
+    public bool AnimatedCoverCellular { get; set; }
+    public bool ArtistSignatures { get; set; }
+    public bool HideLyricsPreview { get; set; }
     public bool BlurUnfocusedLyrics { get; set; } = true;
+    public string LyricsSources { get; set; } = "LRCLIB (Synced)";
+    public string TranslationLanguage { get; set; } = "Follows app language";
     public Dictionary<string, SavedEndpointSetting> Endpoints { get; set; } = new();
 }
 
