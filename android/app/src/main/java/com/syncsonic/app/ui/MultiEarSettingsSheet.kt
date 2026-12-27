@@ -1,5 +1,7 @@
 package com.syncsonic.app.ui
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +41,7 @@ fun SettingsAndMultiEarSheet(
     val updateInfo by vm.updateInfo.collectAsState()
     val outputDevices by vm.outputDevices.collectAsState()
     val selectedOutputIds by vm.selectedOutputIds.collectAsState()
+    val context = LocalContext.current
 
     var sectionTab by remember(initialSectionTab) { mutableIntStateOf(initialSectionTab) } // 0 = Every Ear, 1 = Settings & Appearance
     var manualIp by remember { mutableStateOf("192.168.1.") }
@@ -169,6 +173,22 @@ fun SettingsAndMultiEarSheet(
                             color = Color(0xFFF0883E),
                             fontSize = 11.sp
                         )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val opened = runCatching {
+                                context.startActivity(Intent("com.android.settings.panel.action.MEDIA_OUTPUT"))
+                            }.isSuccess || runCatching {
+                                context.startActivity(Intent(Settings.Panel.ACTION_VOLUME))
+                            }.isSuccess
+                            if (!opened) {
+                                runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("System Media Output (Samsung Dual Audio / Auracast)", fontSize = 11.5.sp)
                     }
                 }
 

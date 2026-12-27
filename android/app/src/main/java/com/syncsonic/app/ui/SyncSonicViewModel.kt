@@ -15,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.syncsonic.app.audio.*
 import com.syncsonic.app.music.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -380,10 +381,20 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                     readyToInstallPath = apkFile.absolutePath
                 )
                 if (canInstall) {
-                    val launched = UpdateChecker.installApk(ctx, apkFile)
-                    if (launched) _showUpdateDialog.value = false
+                    val launched = withContext(Dispatchers.Main) {
+                        UpdateChecker.installApk(ctx, apkFile)
+                    }
+                    if (launched) {
+                        _showUpdateDialog.value = false
+                    } else {
+                        _updateDownload.value = _updateDownload.value.copy(
+                            statusMessage = "Tap Install Update to open the installer."
+                        )
+                    }
                 } else {
-                    UpdateChecker.openInstallPermissionSettings(ctx)
+                    withContext(Dispatchers.Main) {
+                        UpdateChecker.openInstallPermissionSettings(ctx)
+                    }
                 }
             } catch (e: Exception) {
                 _updateDownload.value = UpdateDownloadState(
