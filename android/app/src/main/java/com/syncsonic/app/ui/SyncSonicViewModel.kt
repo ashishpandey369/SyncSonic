@@ -109,6 +109,7 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private var radioOffset = 0
     private var radioQuery = ""
     private var radioLangFilter = ""
+    private var pendingInstallAfterPermission = false
 
     init {
         val intent = Intent(app, ReceiverService::class.java).apply {
@@ -328,6 +329,36 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun onAppResumed() {
+        if (!pendingInstallAfterPermission) return
+        val ctx = getApplication<Application>()
+        val path = _updateDownload.value.readyToInstallPath ?: return
+        val file = java.io.File(path)
+        if (!file.exists()) {
+            pendingInstallAfterPermission = false
+            return
+        }
+        if (UpdateChecker.canInstallPackages(ctx)) {
+            pendingInstallAfterPermission = false
+            prepareForPackageInstall(ctx)
+            val launched = UpdateChecker.installApk(ctx, file)
+            if (launched) {
+                _showUpdateDialog.value = false
+            } else {
+                _updateDownload.value = _updateDownload.value.copy(
+                    statusMessage = "Permission granted! Tap Install Update."
+                )
+            }
+        }
+    }
+
+    private fun prepareForPackageInstall(ctx: Context) {
+        // Stop foreground streaming services so Android replaces the package cleanly
+        runCatching { ctx.stopService(Intent(ctx, ReceiverService::class.java)) }
+        runCatching { ctx.stopService(Intent(ctx, HostCaptureService::class.java)) }
+        runCatching { musicPlayer.release() }
+    }
+
     fun startInAppUpdateDownload(info: AppUpdateInfo) {
         if (_updateDownload.value.downloading) return
         val ctx = getApplication<Application>()
@@ -337,12 +368,15 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             val file = java.io.File(existingPath)
             if (file.exists()) {
                 if (!UpdateChecker.canInstallPackages(ctx)) {
+                    pendingInstallAfterPermission = true
                     UpdateChecker.openInstallPermissionSettings(ctx)
                     _updateDownload.value = _updateDownload.value.copy(
-                        statusMessage = "Allow \"Install unknown apps\", then tap Install Update."
+                        statusMessage = "Allow \"Install unknown apps\" and return — install will resume automatically."
                     )
                     return
                 }
+                pendingInstallAfterPermission = false
+                prepareForPackageInstall(ctx)
                 UpdateChecker.installApk(ctx, file)
                 _showUpdateDialog.value = false
                 return
@@ -377,11 +411,13 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                     downloadedBytes = apkFile.length(),
                     totalBytes = apkFile.length(),
                     statusMessage = if (canInstall) "Download complete! Opening installer..."
-                    else "Download complete! Allow \"Install unknown apps\", then tap Install Update.",
+                    else "Allow \"Install unknown apps\" and return — install will resume automatically.",
                     readyToInstallPath = apkFile.absolutePath
                 )
                 if (canInstall) {
+                    pendingInstallAfterPermission = false
                     val launched = withContext(Dispatchers.Main) {
+                        prepareForPackageInstall(ctx)
                         UpdateChecker.installApk(ctx, apkFile)
                     }
                     if (launched) {
@@ -392,11 +428,13 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                 } else {
+                    pendingInstallAfterPermission = true
                     withContext(Dispatchers.Main) {
                         UpdateChecker.openInstallPermissionSettings(ctx)
                     }
                 }
             } catch (e: Exception) {
+                pendingInstallAfterPermission = false
                 _updateDownload.value = UpdateDownloadState(
                     downloading = false,
                     progress = 0f,

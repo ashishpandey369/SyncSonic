@@ -2,6 +2,18 @@
 
 All releases from **`v1.3.5`** onward are **Stable** builds.
 
+## v1.3.9 — Stable
+**Added:**
+- **Auto-resume Android APK install after granting permission:** Added a `LifecycleEventObserver` (`ON_RESUME`) that automatically triggers the downloaded APK installer the moment you return from **"Install unknown apps"** settings.
+- **Persistent Android CI signing support:** Updated `.github/workflows/build.yml` to restore `ANDROID_KEYSTORE_BASE64` into `~/.android/debug.keystore` so future APK updates share the same signature and install cleanly in place without `"App not installed"`.
+
+**Changed / Fixed:**
+- Added `prepareForPackageInstall()` to stop foreground streaming services (`ReceiverService`, `HostCaptureService`) and release audio playback before launching the Android package installer.
+- Bumped versions to Windows `1.3.9.0` / Android `1.3.9` (`versionCode 15`).
+
+**Removed:**
+- None.
+
 ## v1.3.8 — Stable
 **Added:**
 - **Android Back button navigation (`BackHandler`):** Pressing Back now closes open overlays (Language Picker, Now Playing, Settings / Every Ear, Guide, Update dialog) or returns to the **Home** tab instead of exiting the app immediately.
