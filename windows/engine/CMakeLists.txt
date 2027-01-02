@@ -23,6 +23,7 @@ target_link_libraries(syncsonic_win_static PUBLIC
     ole32
     avrt
     ws2_32
+    iphlpapi
     winmm
     uuid
     mfplat
@@ -36,7 +37,10 @@ add_library(syncsonic_engine SHARED
     src/syncsonic_engine.rc
 )
 target_compile_definitions(syncsonic_engine PRIVATE SYNCSONIC_ENGINE_EXPORTS)
-target_link_libraries(syncsonic_engine PUBLIC
+target_include_directories(syncsonic_engine PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(syncsonic_engine PRIVATE
     syncsonic_win_static
     syncsonic_core
 )

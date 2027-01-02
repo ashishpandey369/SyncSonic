@@ -59,8 +59,12 @@ private:
 
     struct ClientEntry {
         ConnectedClientInfo info;
-        uint64_t sockaddr_storage_len = 0;
-        uint8_t sockaddr_bytes[128]{};
+        uint64_t control_addr_len = 0;
+        uint8_t control_addr_bytes[128]{};
+        uint64_t audio_addr_len = 0;
+        uint8_t audio_addr_bytes[128]{};
+        uint16_t audio_port = 0;
+        bool has_audio_addr = false;
     };
 
     std::atomic<bool> running_{false};
@@ -72,6 +76,8 @@ private:
     std::string room_name_ = "SyncSonic PC";
     std::string pin_;
 
+    std::mutex lifecycle_mtx_;
+    std::mutex sock_mtx_;
     uintptr_t control_sock_ = ~uintptr_t(0);
     uintptr_t audio_sock_ = ~uintptr_t(0);
 
@@ -84,8 +90,10 @@ private:
     std::atomic<uint32_t> next_session_id_{100};
     std::atomic<uint32_t> audio_seq_{0};
 
-    // Reusable broadcast buffers (avoid per-10ms heap allocs)
+    // Guarded reusable broadcast buffers (avoid per-10ms heap allocs)
+    std::mutex tx_mtx_;
     std::vector<ClientEntry> tx_clients_scratch_;
+    std::vector<uint32_t> tx_sent_sids_;
     std::vector<uint8_t> tx_encoded_buf_;
     std::vector<uint8_t> tx_packet_buf_;
 };
