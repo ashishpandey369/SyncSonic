@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -25,7 +26,10 @@ public partial class MainWindow : Window
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    private readonly IntPtr _engine;
+    private IntPtr _engine;
+    private readonly object _engineLock = new();
+    private volatile bool _shuttingDown;
+    private int _inFlightCalibrations;
     private readonly DispatcherTimer _uiTimer;
     private readonly DispatcherTimer _saveTimer;
     private readonly AppSettings _settings;
@@ -33,6 +37,13 @@ public partial class MainWindow : Window
     private UpdateReleaseInfo? _availableUpdate;
     private bool _suppressEvents;
     private bool _reallyExiting;
+    private bool _eofHandledForTrack;
+    private bool _radioLoading;
+    private int _homeGen;
+    private int _radioGen;
+    private int _searchGen;
+    private int _lyricsGen;
+    private CancellationTokenSource? _radioDebounceCts;
 
     private string _selectedMood = "All";
     private int _radioOffset;
@@ -60,6 +71,12 @@ public partial class MainWindow : Window
         Height = Math.Min(680, SystemParameters.WorkArea.Height * 0.90);
 
         _engine = NativeBridge.ss_create();
+        if (_engine == IntPtr.Zero)
+        {
+            System.Windows.MessageBox.Show(
+                "SyncSonic native audio engine failed to initialize.",
+                "SyncSonic Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
         _settings = SettingsStore.Load();
 
         EndpointsList.ItemsSource = Endpoints;
@@ -150,14 +167,36 @@ public partial class MainWindow : Window
                 _trayIcon.ShowBalloonTip(1500, "SyncSonic", "Running in background tray. Double-click icon to reopen.", WinForms.ToolTipIcon.Info);
                 return;
             }
-            SaveCurrentSettings();
-            _uiTimer.Stop();
-            _saveTimer.Stop();
-            _trayIcon?.Dispose();
-            NativeBridge.ss_destroy(_engine);
-            App.ReleaseAppMutex();
-            Environment.Exit(0);
+            ShutdownCleanly();
         };
+    }
+
+    private void ShutdownCleanly()
+    {
+        if (_shuttingDown) return;
+        _shuttingDown = true;
+        _radioDebounceCts?.Cancel();
+        SaveCurrentSettings();
+        _uiTimer.Stop();
+        _saveTimer.Stop();
+        _trayIcon?.Dispose();
+        _trayIcon = null;
+
+        // Wait briefly for any in-flight native calibration call so ss_destroy cannot UAF.
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (Volatile.Read(ref _inFlightCalibrations) > 0 && DateTime.UtcNow < deadline)
+        {
+            Thread.Sleep(20);
+        }
+        IntPtr toDestroy;
+        lock (_engineLock)
+        {
+            toDestroy = _engine;
+            _engine = IntPtr.Zero;
+        }
+        if (toDestroy != IntPtr.Zero) NativeBridge.ss_destroy(toDestroy);
+        App.ReleaseAppMutex();
+        Environment.Exit(0);
     }
 
     private void BuildMoodAndGenreChips()
@@ -281,7 +320,9 @@ public partial class MainWindow : Window
 
     private async Task LoadHomeFeedAsync()
     {
+        int gen = Interlocked.Increment(ref _homeGen);
         var list = await MusicCatalogService.FetchTrendingAsync(_settings.PreferredLanguages, _selectedMood);
+        if (_shuttingDown || gen != Volatile.Read(ref _homeGen)) return;
         TrendingTracks.Clear();
         TopPicksTracks.Clear();
         foreach (var t in list) TrendingTracks.Add(t);
@@ -290,12 +331,27 @@ public partial class MainWindow : Window
 
     private async Task LoadRadioAsync(bool reset)
     {
-        if (reset) _radioOffset = 0;
-        var batch = await MusicCatalogService.FetchRadioStationsAsync(RadioSearchBox.Text, _radioLangFilter, _radioOffset, 80);
-        if (reset) RadioStations.Clear();
-        foreach (var st in batch) RadioStations.Add(st);
-        _radioOffset += batch.Count;
-        LoadMoreRadioBtn.Content = $"Load More Radio Channels ({RadioStations.Count} loaded)";
+        if (!reset && _radioLoading) return;
+        int gen = Interlocked.Increment(ref _radioGen);
+        _radioLoading = true;
+        int offset = reset ? 0 : _radioOffset;
+        try
+        {
+            var batch = await MusicCatalogService.FetchRadioStationsAsync(RadioSearchBox.Text, _radioLangFilter, offset, 80);
+            if (_shuttingDown || gen != Volatile.Read(ref _radioGen)) return;
+            if (reset)
+            {
+                RadioStations.Clear();
+                _radioOffset = 0;
+            }
+            foreach (var st in batch) RadioStations.Add(st);
+            _radioOffset += batch.Count;
+            LoadMoreRadioBtn.Content = $"Load More Radio Channels ({RadioStations.Count} loaded)";
+        }
+        finally
+        {
+            if (gen == Volatile.Read(ref _radioGen)) _radioLoading = false;
+        }
     }
 
     private void RefreshLibrary()
@@ -374,9 +430,12 @@ public partial class MainWindow : Window
 
     private async Task PlayMusicItemAsync(MusicTrackItem item)
     {
+        if (_shuttingDown || _engine == IntPtr.Zero) return;
         _currentTrack = item;
+        _eofHandledForTrack = false;
         if (TrendingTracks.Contains(item)) _currentQueue = TrendingTracks.ToList();
         else if (RadioStations.Contains(item)) _currentQueue = RadioStations.ToList();
+        else if (SearchRadios.Contains(item)) _currentQueue = SearchRadios.ToList();
         else if (LibraryTracks.Contains(item)) _currentQueue = LibraryTracks.ToList();
         else if (SearchTracks.Contains(item)) _currentQueue = SearchTracks.ToList();
 
@@ -393,14 +452,34 @@ public partial class MainWindow : Window
             MiniArtImg.Source = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png"));
         }
 
-        // Switch engine to In-App Media mode and play directly through SyncSonic's multi-BT + Wi-Fi mesh!
-        NativeBridge.ss_media_play(_engine, string.IsNullOrEmpty(item.LocalPath) ? item.StreamUrl : item.LocalPath);
-        UpdateLiveStatusPill(true);
+        // Keep SourceCombo synced to In-App Media so hot-plug RefreshDevices() does not cut off playback.
+        _suppressEvents = true;
+        try
+        {
+            int inAppIdx = SourceOptions.ToList().FindIndex(s => s.SourceMode == 2);
+            if (inAppIdx >= 0)
+            {
+                SourceCombo.SelectedIndex = inAppIdx;
+                _settings.SourceId = SourceOptions[inAppIdx].Id;
+                _settings.SourceMode = 2;
+            }
+        }
+        finally { _suppressEvents = false; }
 
+        int ok = NativeBridge.ss_media_play(_engine, string.IsNullOrEmpty(item.LocalPath) ? item.StreamUrl : item.LocalPath);
+        UpdateLiveStatusPill(ok != 0);
+        if (ok == 0)
+        {
+            MiniArtistTxt.Text = "Playback failed to start";
+            MiniPlayPauseBtn.Content = "Play";
+        }
+
+        int lyricsGen = Interlocked.Increment(ref _lyricsGen);
         SyncedLyrics.Clear();
         if (!item.IsRadio)
         {
             var lrc = await MusicCatalogService.FetchSyncedLyricsAsync(item.Title, item.Artist);
+            if (_shuttingDown || lyricsGen != Volatile.Read(ref _lyricsGen)) return;
             foreach (var l in lrc) SyncedLyrics.Add(l);
         }
     }
@@ -427,8 +506,9 @@ public partial class MainWindow : Window
 
     private void MiniPlayPauseBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_engine == IntPtr.Zero) return;
         NativeBridge.ss_media_get_status(_engine, out var st);
-        if (st.active == 0 && _currentTrack != null)
+        if ((st.active == 0 || st.eof != 0) && _currentTrack != null)
         {
             _ = PlayMusicItemAsync(_currentTrack);
             return;
@@ -455,6 +535,7 @@ public partial class MainWindow : Window
 
     private void MiniSeekSlider_Released(object sender, MouseButtonEventArgs e)
     {
+        if (_engine == IntPtr.Zero || _currentTrack?.IsRadio == true) return;
         NativeBridge.ss_media_seek(_engine, (long)MiniSeekSlider.Value);
     }
 
@@ -469,10 +550,17 @@ public partial class MainWindow : Window
 
     private async void RadioSearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (RadioSearchBox.Text.Length >= 3 || RadioSearchBox.Text.Length == 0)
+        if (RadioSearchBox.Text.Length < 3 && RadioSearchBox.Text.Length != 0) return;
+        _radioDebounceCts?.Cancel();
+        _radioDebounceCts?.Dispose();
+        _radioDebounceCts = new CancellationTokenSource();
+        var token = _radioDebounceCts.Token;
+        try
         {
-            await LoadRadioAsync(reset: true);
+            await Task.Delay(250, token);
+            if (!_shuttingDown) await LoadRadioAsync(reset: true);
         }
+        catch (OperationCanceledException) { }
     }
 
     private async void RadioSearchBtn_Click(object sender, RoutedEventArgs e) => await LoadRadioAsync(reset: true);
@@ -488,9 +576,11 @@ public partial class MainWindow : Window
     private async Task RunGlobalSearchAsync(string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return;
+        int gen = Interlocked.Increment(ref _searchGen);
         var tTask = MusicCatalogService.SearchAudiusAsync(query, 30);
         var rTask = MusicCatalogService.FetchRadioStationsAsync(query: query, offset: 0, limit: 40);
         await Task.WhenAll(tTask, rTask);
+        if (_shuttingDown || gen != Volatile.Read(ref _searchGen)) return;
         SearchTracks.Clear();
         foreach (var t in tTask.Result) SearchTracks.Add(t);
         SearchRadios.Clear();
@@ -625,6 +715,8 @@ public partial class MainWindow : Window
                 : new LinearGradientBrush(Color.FromRgb(0xF1, 0xF5, 0xF9), Color.FromRgb(0xE2, 0xE8, 0xF0), 45);
         }
         Foreground = new SolidColorBrush(isDark ? Color.FromRgb(0xF1, 0xF5, 0xF9) : Color.FromRgb(0x0F, 0x17, 0x2A));
+        Resources["ThemeTextBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0xF1, 0xF5, 0xF9) : Color.FromRgb(0x0F, 0x17, 0x2A));
+        Resources["ThemeMutedBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0x94, 0xA3, 0xB8) : Color.FromRgb(0x47, 0x55, 0x69));
 
         bool glass = _settings.LiquidGlass && !_settings.ReduceDynamicBlur;
         bool useShadows = glass && !_settings.BetterGlassPerf;
@@ -737,7 +829,9 @@ public partial class MainWindow : Window
     {
         var curVer = UpdateChecker.CurrentVersion.ToString(3);
         VersionBadgeTxt.Text = $"v{curVer} • Checking...";
-        _availableUpdate = await UpdateChecker.CheckForUpdateAsync();
+        var (release, checkFailed) = await UpdateChecker.CheckForUpdateWithStatusAsync();
+        if (_shuttingDown) return;
+        _availableUpdate = release;
         if (_availableUpdate != null)
         {
             VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x3B, 0x23, 0x08));
@@ -754,6 +848,14 @@ public partial class MainWindow : Window
                 ShowUpdateDialog(_availableUpdate);
             }
         }
+        else if (checkFailed)
+        {
+            VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x2D, 0x22, 0x18));
+            VersionBadgeBtn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x6E, 0x76, 0x81));
+            VersionDot.Fill = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+            VersionBadgeTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+            VersionBadgeTxt.Text = $"v{curVer} • Offline";
+        }
         else
         {
             VersionBadgeBtn.Background = new SolidColorBrush(Color.FromRgb(0x16, 0x38, 0x26));
@@ -769,12 +871,7 @@ public partial class MainWindow : Window
         var dlg = new UpdateDialog(info, () =>
         {
             _reallyExiting = true;
-            SaveCurrentSettings();
-            _uiTimer.Stop();
-            _trayIcon?.Dispose();
-            NativeBridge.ss_destroy(_engine);
-            App.ReleaseAppMutex();
-            Environment.Exit(0);
+            ShutdownCleanly();
         }) { Owner = this };
         dlg.ShowDialog();
     }
@@ -821,19 +918,20 @@ public partial class MainWindow : Window
 
     private void RefreshLocalIps()
     {
-        var sb = new StringBuilder(256);
-        NativeBridge.ss_get_local_ips(_engine, sb, sb.Capacity);
-        LocalIpTxt.Text = sb.Length > 0 ? sb.ToString() : "127.0.0.1";
+        if (_engine == IntPtr.Zero) return;
+        var (_, csv) = NativeBridge.GetLocalIps(_engine);
+        LocalIpTxt.Text = !string.IsNullOrEmpty(csv) ? csv : "127.0.0.1";
     }
 
     private void RefreshDevices()
     {
+        if (_engine == IntPtr.Zero) return;
         _suppressEvents = true;
         try
         {
             var devArr = new SSDeviceInfo[32];
             int count = NativeBridge.ss_list_devices(_engine, 0, devArr, devArr.Length);
-            var existingMap = Endpoints.ToDictionary(e => e.Id, e => e);
+            var existingMap = Endpoints.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.First());
             Endpoints.Clear();
             SourceOptions.Clear();
 
@@ -896,7 +994,7 @@ public partial class MainWindow : Window
 
     private void UiTimer_Tick(object? sender, EventArgs e)
     {
-        if (_engine == IntPtr.Zero) return;
+        if (_shuttingDown || _engine == IntPtr.Zero) return;
         if (NativeBridge.ss_poll_devices_changed(_engine) != 0)
         {
             RefreshDevices();
@@ -906,8 +1004,14 @@ public partial class MainWindow : Window
         CapturePeakBar.Value = Math.Clamp(NativeBridge.ss_get_capture_peak(_engine) * 100.0, 0.0, 100.0);
 
         NativeBridge.ss_media_get_status(_engine, out var mst);
-        if (mst.active != 0)
+        if (!string.IsNullOrEmpty(mst.error))
         {
+            MiniArtistTxt.Text = mst.error;
+            MiniPlayPauseBtn.Content = "Play";
+        }
+        else if (mst.active != 0)
+        {
+            MiniPlayPauseBtn.Content = mst.paused != 0 ? "Play" : "Pause";
             MiniPosTxt.Text = TimeSpan.FromMilliseconds(Math.Max(0, mst.position_ms)).ToString(@"m\:ss");
             MiniDurTxt.Text = mst.duration_ms > 0 ? TimeSpan.FromMilliseconds(mst.duration_ms).ToString(@"m\:ss") : "LIVE";
             if (mst.duration_ms > 0 && !MiniSeekSlider.IsMouseCaptureWithin)
@@ -915,7 +1019,11 @@ public partial class MainWindow : Window
                 MiniSeekSlider.Maximum = mst.duration_ms;
                 MiniSeekSlider.Value = Math.Clamp(mst.position_ms, 0, mst.duration_ms);
             }
-            if (mst.eof != 0) MiniNextBtn_Click(this, new RoutedEventArgs());
+            if (mst.eof != 0 && !_eofHandledForTrack)
+            {
+                _eofHandledForTrack = true;
+                MiniNextBtn_Click(this, new RoutedEventArgs());
+            }
         }
 
         var statsArr = new SSEndpointStats[32];
@@ -1034,19 +1142,51 @@ public partial class MainWindow : Window
 
     private async void CalibrateEndpoint_Click(object sender, RoutedEventArgs e)
     {
+        if (_shuttingDown || _engine == IntPtr.Zero) return;
         if (sender is not System.Windows.Controls.Button btn || btn.Tag is not EndpointViewModel vm) return;
         btn.IsEnabled = false;
         vm.CalibrationNote = "Playing chirp & listening...";
-        var res = await Task.Run(() => { NativeBridge.ss_calibrate_endpoint(_engine, vm.Id, out var r); return r; });
+        Interlocked.Increment(ref _inFlightCalibrations);
+        SSCalibrationResult res = default;
+        try
+        {
+            IntPtr eng;
+            lock (_engineLock) eng = _engine;
+            if (eng != IntPtr.Zero)
+            {
+                res = await Task.Run(() => { NativeBridge.ss_calibrate_endpoint(eng, vm.Id, out var r); return r; });
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inFlightCalibrations);
+        }
+        if (_shuttingDown) return;
         vm.CalibrationNote = res.message;
         btn.IsEnabled = true;
     }
 
     private async void AutoAlignAllBtn_Click(object sender, RoutedEventArgs e)
     {
+        if (_shuttingDown || _engine == IntPtr.Zero) return;
         AutoAlignAllBtn.IsEnabled = false;
         AutoAlignAllBtn.Content = "Calibrating...";
-        int aligned = await Task.Run(() => NativeBridge.ss_auto_align_all(_engine));
+        Interlocked.Increment(ref _inFlightCalibrations);
+        int aligned = 0;
+        try
+        {
+            IntPtr eng;
+            lock (_engineLock) eng = _engine;
+            if (eng != IntPtr.Zero)
+            {
+                aligned = await Task.Run(() => NativeBridge.ss_auto_align_all(eng));
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _inFlightCalibrations);
+        }
+        if (_shuttingDown || _engine == IntPtr.Zero) return;
         var statsArr = new SSEndpointStats[32];
         int n = NativeBridge.ss_get_output_stats(_engine, statsArr, statsArr.Length);
         _suppressEvents = true;
@@ -1055,7 +1195,12 @@ public partial class MainWindow : Window
             for (int i = 0; i < n; i++)
             {
                 var vm = Endpoints.FirstOrDefault(x => x.Id == statsArr[i].id);
-                if (vm != null) { vm.DelayMs = statsArr[i].profile.delay_ms; if (vm.Enabled) vm.CalibrationNote = $"Aligned (+{Math.Round(vm.DelayMs)} ms)"; }
+                if (vm != null)
+                {
+                    vm.DelayMs = statsArr[i].profile.delay_ms;
+                    if (vm.Enabled)
+                        vm.CalibrationNote = aligned > 0 ? $"Aligned (+{Math.Round(vm.DelayMs)} ms)" : "Calibration failed";
+                }
             }
         }
         finally { _suppressEvents = false; }

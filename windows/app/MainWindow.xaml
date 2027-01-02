@@ -9,6 +9,8 @@
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <local:ArtworkUrlConverter x:Key="ArtConv"/>
+        <SolidColorBrush x:Key="ThemeTextBrush" Color="#F1F5F9"/>
+        <SolidColorBrush x:Key="ThemeMutedBrush" Color="#94A3B8"/>
 
         <Style TargetType="Button" x:Key="BaseDarkBtn">
             <Setter Property="Foreground" Value="#F1F5F9"/>
@@ -788,7 +790,6 @@
                                             </Style>
                                         </Border.Style>
                                         <DockPanel VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Name}" Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="13"/>
                                             <TextBlock Text="✓" DockPanel.Dock="Right" Foreground="#38BDF8" FontWeight="Bold" FontSize="14">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
@@ -801,6 +802,7 @@
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
+                                            <TextBlock Text="{Binding Name}" Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="13"/>
                                         </DockPanel>
                                     </Border>
                                 </DataTemplate>
