@@ -99,6 +99,7 @@ private:
         std::atomic<bool> profile_dirty{true};
 
         std::unique_ptr<SpscRingBuffer<float>> ring;
+        std::mutex thread_mtx;
         std::thread thread;
 
         OutputWorker() : ring(std::make_unique<SpscRingBuffer<float>>(kDefaultSampleRate * 2)) {}
@@ -109,6 +110,8 @@ private:
     void output_loop(std::shared_ptr<OutputWorker> worker);
     void dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t frame_count);
 
+    std::mutex lifecycle_mtx_;
+    std::mutex dispatch_mtx_;
     std::atomic<bool> running_{false};
     std::atomic<AudioSourceMode> source_mode_{AudioSourceMode::SystemLoopback};
     mutable std::mutex source_mtx_;
@@ -118,6 +121,7 @@ private:
     std::atomic<bool> whisper_active_{false};
     std::string whisper_device_id_;
     std::unique_ptr<SpscRingBuffer<float>> whisper_ring_;
+    std::mutex whisper_thread_mtx_;
     std::thread whisper_thread_;
 
     std::thread capture_thread_;
@@ -129,7 +133,7 @@ private:
     mutable std::mutex net_cb_mtx_;
     AudioFrameCallback net_cb_;
 
-    // Pre-allocated real-time scratch buffers (capture thread only)
+    // Guarded real-time scratch buffers (protected by dispatch_mtx_)
     std::vector<float> dispatch_mix_buf_;
     std::vector<float> dispatch_mic_buf_;
 
@@ -141,9 +145,10 @@ private:
     // Preserved Windows endpoint volume/mute for Direct Source device when controlled by SyncSonic
     std::mutex passthrough_mtx_;
     bool passthrough_vol_saved_{false};
+    std::string saved_passthrough_device_id_;
     float saved_passthrough_vol_{1.0f};
     bool saved_passthrough_muted_{false};
-    std::atomic<bool> passthrough_dirty_{false};
+    bool passthrough_dirty_{false};
     std::string passthrough_target_id_;
     float passthrough_target_vol_{1.0f};
     bool passthrough_target_mute_{false};

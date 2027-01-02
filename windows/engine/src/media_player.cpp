@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace syncsonic::win {
@@ -62,7 +63,13 @@ void MediaPlayer::set_pcm_callback(MediaPcmCallback cb) {
 
 bool MediaPlayer::play(const std::string& url_or_path) {
     if (url_or_path.empty()) return false;
-    stop();
+    std::lock_guard<std::mutex> life_lk(lifecycle_mtx_);
+    ++play_gen_;
+    stop_flag_.store(true);
+    paused_flag_.store(false);
+    if (worker_.joinable()) {
+        worker_.join();
+    }
 
     const uint64_t gen = ++play_gen_;
     stop_flag_.store(false);
@@ -94,6 +101,7 @@ void MediaPlayer::resume() {
 }
 
 void MediaPlayer::stop() {
+    std::lock_guard<std::mutex> life_lk(lifecycle_mtx_);
     ++play_gen_;
     stop_flag_.store(true);
     paused_flag_.store(false);
@@ -107,7 +115,8 @@ void MediaPlayer::stop() {
 }
 
 void MediaPlayer::seek(int64_t position_ms) {
-    seek_request_ms_.store(std::max<int64_t>(0, position_ms));
+    const int64_t max_ms = std::numeric_limits<int64_t>::max() / 10000LL;
+    seek_request_ms_.store(std::clamp<int64_t>(position_ms, 0, max_ms));
 }
 
 MediaStatus MediaPlayer::status() const {
@@ -145,7 +154,8 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
     std::wstring wurl = utf8_to_wide(target_url);
     if (target_url.find("://") == std::string::npos) {
         wchar_t full_buf[MAX_PATH * 4]{};
-        if (GetFullPathNameW(wurl.c_str(), MAX_PATH * 4, full_buf, nullptr) > 0) {
+        const DWORD full_len = GetFullPathNameW(wurl.c_str(), MAX_PATH * 4, full_buf, nullptr);
+        if (full_len > 0 && full_len < MAX_PATH * 4) {
             wurl = full_buf;
         }
     }
@@ -208,18 +218,6 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
     auto next_tick = std::chrono::steady_clock::now();
 
     while (!stop_flag_.load() && play_gen_.load() == gen) {
-        if (paused_flag_.load()) {
-            MediaPcmCallback cb;
-            {
-                std::lock_guard<std::mutex> clk(cb_mtx_);
-                cb = pcm_cb_;
-            }
-            if (cb) cb(silence.data(), kDefaultFrameSamples);
-            next_tick = std::chrono::steady_clock::now() + std::chrono::milliseconds(kFrameDurationMs);
-            std::this_thread::sleep_until(next_tick);
-            continue;
-        }
-
         const int64_t req_seek = seek_request_ms_.exchange(-1);
         if (req_seek >= 0) {
             PROPVARIANT spos;
@@ -235,6 +233,18 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
             next_tick = std::chrono::steady_clock::now();
         }
 
+        if (paused_flag_.load()) {
+            MediaPcmCallback cb;
+            {
+                std::lock_guard<std::mutex> clk(cb_mtx_);
+                cb = pcm_cb_;
+            }
+            if (cb) cb(silence.data(), kDefaultFrameSamples);
+            next_tick = std::chrono::steady_clock::now() + std::chrono::milliseconds(kFrameDurationMs);
+            std::this_thread::sleep_until(next_tick);
+            continue;
+        }
+
         DWORD stream_idx = 0;
         DWORD flags = 0;
         LONGLONG timestamp_hns = 0;
@@ -247,11 +257,15 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
             &timestamp_hns,
             &sample);
 
-        if (FAILED(hr)) {
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) {
             safe_rel(sample);
             std::lock_guard<std::mutex> lk(state_mtx_);
             status_.error = "Stream interrupted";
             break;
+        }
+
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+            reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, out_type);
         }
 
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
@@ -285,8 +299,8 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
             if (SUCCEEDED(sample->ConvertToContiguousBuffer(&media_buf)) && media_buf) {
                 BYTE* raw = nullptr;
                 DWORD raw_len = 0;
-                if (SUCCEEDED(media_buf->Lock(&raw, nullptr, &raw_len)) && raw && raw_len >= sizeof(float)) {
-                    const size_t flt_count = raw_len / sizeof(float);
+                if (SUCCEEDED(media_buf->Lock(&raw, nullptr, &raw_len)) && raw && raw_len >= sizeof(float) * kDefaultChannels) {
+                    const size_t flt_count = (raw_len / (sizeof(float) * kDefaultChannels)) * kDefaultChannels;
                     const auto* flt_ptr = reinterpret_cast<const float*>(raw);
                     accum.insert(accum.end(), flt_ptr, flt_ptr + flt_count);
                     media_buf->Unlock();
@@ -294,6 +308,9 @@ void MediaPlayer::playback_loop(std::string target_url, uint64_t gen) {
                 safe_rel(media_buf);
             }
             safe_rel(sample);
+        } else {
+            // Avoid 100% CPU busy-spin on null samples (stream tick / format change)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
 
         while (accum.size() >= static_cast<size_t>(kDefaultFrameSamples) * kDefaultChannels &&

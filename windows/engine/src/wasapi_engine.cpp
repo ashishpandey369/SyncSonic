@@ -200,12 +200,16 @@ std::vector<float> decode_to_stereo_48k(
     const uint16_t src_ch = std::max<uint16_t>(1, fmt->nChannels);
     const bool is_flt = is_float_format(fmt);
     const uint16_t bits = fmt->wBitsPerSample;
+    const size_t bytes_per_sample = std::max<size_t>(1, bits / 8);
+    const size_t block_align = (fmt->nBlockAlign >= src_ch * bytes_per_sample)
+                                   ? fmt->nBlockAlign
+                                   : (static_cast<size_t>(src_ch) * bytes_per_sample);
 
     std::vector<float> stereo_src(static_cast<size_t>(frames) * 2, 0.0f);
     for (uint32_t f = 0; f < frames; ++f) {
         float ch_vals[2] = {0.0f, 0.0f};
         for (uint16_t c = 0; c < std::min<uint16_t>(2, src_ch); ++c) {
-            const uint8_t* p = raw + (static_cast<size_t>(f) * src_ch + c) * (bits / 8);
+            const uint8_t* p = raw + static_cast<size_t>(f) * block_align + static_cast<size_t>(c) * bytes_per_sample;
             float v = 0.0f;
             if (is_flt && bits == 32) {
                 std::memcpy(&v, p, sizeof(float));
@@ -213,12 +217,17 @@ std::vector<float> decode_to_stereo_48k(
                 int16_t s = 0;
                 std::memcpy(&s, p, sizeof(int16_t));
                 v = static_cast<float>(s) / 32768.0f;
+            } else if (!is_flt && bits == 24) {
+                int32_t s = (static_cast<int32_t>(p[0])) |
+                            (static_cast<int32_t>(p[1]) << 8) |
+                            (static_cast<int32_t>(static_cast<int8_t>(p[2])) << 16);
+                v = static_cast<float>(s) / 8388608.0f;
             } else if (!is_flt && bits == 32) {
                 int32_t s = 0;
                 std::memcpy(&s, p, sizeof(int32_t));
                 v = static_cast<float>(s) / 2147483648.0f;
             }
-            ch_vals[c] = v;
+            ch_vals[c] = std::isfinite(v) ? v : 0.0f;
         }
         if (src_ch == 1) ch_vals[1] = ch_vals[0];
         stereo_src[static_cast<size_t>(f) * 2] = ch_vals[0];
@@ -255,6 +264,10 @@ void encode_from_stereo_48k(
     const uint16_t dst_ch = std::max<uint16_t>(1, fmt->nChannels);
     const bool is_flt = is_float_format(fmt);
     const uint16_t bits = fmt->wBitsPerSample;
+    const size_t bytes_per_sample = std::max<size_t>(1, bits / 8);
+    const size_t block_align = (fmt->nBlockAlign >= dst_ch * bytes_per_sample)
+                                   ? fmt->nBlockAlign
+                                   : (static_cast<size_t>(dst_ch) * bytes_per_sample);
 
     for (uint32_t f = 0; f < dst_frames; ++f) {
         double src_pos = static_cast<double>(f) * (static_cast<double>(frames_48k) / static_cast<double>(dst_frames));
@@ -278,12 +291,17 @@ void encode_from_stereo_48k(
             else if (c == 1) sample = r;
             else sample = 0.0f;
 
-            uint8_t* p = dst + (static_cast<size_t>(f) * dst_ch + c) * (bits / 8);
+            uint8_t* p = dst + static_cast<size_t>(f) * block_align + static_cast<size_t>(c) * bytes_per_sample;
             if (is_flt && bits == 32) {
                 std::memcpy(p, &sample, sizeof(float));
             } else if (!is_flt && bits == 16) {
                 int16_t s = static_cast<int16_t>(std::lrintf(std::clamp(sample, -1.0f, 1.0f) * 32767.0f));
                 std::memcpy(p, &s, sizeof(int16_t));
+            } else if (!is_flt && bits == 24) {
+                int32_t s = static_cast<int32_t>(std::llround(std::clamp(sample, -1.0f, 1.0f) * 8388607.0f));
+                p[0] = static_cast<uint8_t>(s & 0xFF);
+                p[1] = static_cast<uint8_t>((s >> 8) & 0xFF);
+                p[2] = static_cast<uint8_t>((s >> 16) & 0xFF);
             } else if (!is_flt && bits == 32) {
                 int32_t s = static_cast<int32_t>(std::llround(std::clamp(sample, -1.0f, 1.0f) * 2147483647.0));
                 std::memcpy(p, &s, sizeof(int32_t));
@@ -304,7 +322,11 @@ std::string get_prop_string(IPropertyStore* store, const PROPERTYKEY& key) {
     return res;
 }
 
-IMMDevice* open_device_by_id(IMMDeviceEnumerator* enumerator, const std::string& id, EDataFlow fallback_flow) {
+IMMDevice* open_device_by_id(
+    IMMDeviceEnumerator* enumerator,
+    const std::string& id,
+    EDataFlow fallback_flow,
+    bool allow_fallback = false) {
     if (!enumerator) return nullptr;
     IMMDevice* dev = nullptr;
     if (!id.empty()) {
@@ -312,6 +334,7 @@ IMMDevice* open_device_by_id(IMMDeviceEnumerator* enumerator, const std::string&
         if (SUCCEEDED(enumerator->GetDevice(wid.c_str(), &dev))) {
             return dev;
         }
+        if (!allow_fallback) return nullptr;
     }
     enumerator->GetDefaultAudioEndpoint(fallback_flow, eConsole, &dev);
     return dev;
@@ -471,8 +494,8 @@ bool WasapiEngine::set_output_enabled(const std::string& device_id, bool enabled
         }
     }
 
-    const bool was_active = worker->active.load();
-    worker->active.store(enabled);
+    std::lock_guard<std::mutex> tlk(worker->thread_mtx);
+    const bool was_active = worker->active.exchange(enabled);
     if (enabled && running_.load() && !was_active) {
         if (worker->thread.joinable()) worker->thread.join();
         worker->connected.store(true);
@@ -526,13 +549,11 @@ bool WasapiEngine::update_listener_profile(const std::string& device_id, const L
 }
 
 void WasapiEngine::apply_passthrough_volume(const std::string& device_id, const ListenerProfile& profile) {
-    {
-        std::lock_guard<std::mutex> plk(passthrough_mtx_);
-        passthrough_target_id_ = device_id;
-        passthrough_target_vol_ = std::clamp(profile.volume, 0.0f, 1.0f);
-        passthrough_target_mute_ = profile.muted || (profile.volume <= 0.005f);
-    }
-    passthrough_dirty_.store(true);
+    std::lock_guard<std::mutex> plk(passthrough_mtx_);
+    passthrough_target_id_ = device_id;
+    passthrough_target_vol_ = std::clamp(profile.volume, 0.0f, 1.0f);
+    passthrough_target_mute_ = profile.muted || (profile.volume <= 0.005f);
+    passthrough_dirty_ = true;
 }
 
 void WasapiEngine::passthrough_volume_loop() {
@@ -546,32 +567,44 @@ void WasapiEngine::passthrough_volume_loop() {
     IAudioEndpointVolumeMin* cached_ep_vol = nullptr;
 
     while (passthrough_worker_running_.load()) {
-        if (!passthrough_dirty_.exchange(false)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(8));
-            continue;
-        }
-
         std::string target_id;
         float target_vol = 1.0f;
         bool target_mute = false;
         {
             std::lock_guard<std::mutex> plk(passthrough_mtx_);
-            target_id = passthrough_target_id_;
-            target_vol = passthrough_target_vol_;
-            target_mute = passthrough_target_mute_;
+            if (!passthrough_dirty_) {
+                target_id.clear();
+            } else {
+                passthrough_dirty_ = false;
+                target_id = passthrough_target_id_;
+                target_vol = passthrough_target_vol_;
+                target_mute = passthrough_target_mute_;
+            }
         }
 
-        if (!enumerator || target_id.empty()) continue;
+        if (target_id.empty()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            continue;
+        }
+        if (!enumerator) continue;
 
         if (cached_dev_id != target_id || !cached_ep_vol) {
             if (cached_ep_vol) { cached_ep_vol->lpVtbl->Release(cached_ep_vol); cached_ep_vol = nullptr; }
             safe_release(cached_dev);
-            cached_dev = open_device_by_id(enumerator, target_id, eRender);
+            cached_dev = open_device_by_id(enumerator, target_id, eRender, false);
             if (cached_dev && SUCCEEDED(cached_dev->Activate(kIidIAudioEndpointVolume, CLSCTX_ALL, nullptr,
                                                              reinterpret_cast<void**>(&cached_ep_vol))) && cached_ep_vol) {
                 cached_dev_id = target_id;
-                if (!passthrough_vol_saved_) {
-                    passthrough_vol_saved_ = read_endpoint_volume(cached_dev, saved_passthrough_vol_, saved_passthrough_muted_);
+                std::lock_guard<std::mutex> plk(passthrough_mtx_);
+                if (!passthrough_vol_saved_ || saved_passthrough_device_id_ != target_id) {
+                    float v = 1.0f;
+                    bool m = false;
+                    if (read_endpoint_volume(cached_dev, v, m)) {
+                        passthrough_vol_saved_ = true;
+                        saved_passthrough_device_id_ = target_id;
+                        saved_passthrough_vol_ = v;
+                        saved_passthrough_muted_ = m;
+                    }
                 }
             }
         }
@@ -588,22 +621,28 @@ void WasapiEngine::passthrough_volume_loop() {
 }
 
 void WasapiEngine::restore_passthrough_volume() {
-    if (!passthrough_vol_saved_) return;
     std::string cap_id;
+    float vol = 1.0f;
+    bool muted = false;
     {
-        std::lock_guard<std::mutex> slk(source_mtx_);
-        cap_id = active_capture_id_;
+        std::lock_guard<std::mutex> plk(passthrough_mtx_);
+        passthrough_dirty_ = false;
+        if (!passthrough_vol_saved_) return;
+        passthrough_vol_saved_ = false;
+        cap_id = std::move(saved_passthrough_device_id_);
+        saved_passthrough_device_id_.clear();
+        vol = saved_passthrough_vol_;
+        muted = saved_passthrough_muted_;
     }
-    passthrough_vol_saved_ = false;
     if (cap_id.empty()) return;
 
     ComScope com;
     IMMDeviceEnumerator* enumerator = nullptr;
     if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
                                    reinterpret_cast<void**>(&enumerator))) && enumerator) {
-        IMMDevice* dev = open_device_by_id(enumerator, cap_id, eRender);
+        IMMDevice* dev = open_device_by_id(enumerator, cap_id, eRender, false);
         if (dev) {
-            write_endpoint_volume(dev, saved_passthrough_vol_, saved_passthrough_muted_);
+            write_endpoint_volume(dev, vol, muted);
             safe_release(dev);
         }
         safe_release(enumerator);
@@ -619,6 +658,7 @@ ListenerProfile WasapiEngine::get_listener_profile(const std::string& device_id)
 }
 
 void WasapiEngine::set_whisper_mic(bool active, const std::string& capture_device_id) {
+    std::lock_guard<std::mutex> wlk(whisper_thread_mtx_);
     const bool prev = whisper_active_.exchange(active);
     {
         std::lock_guard<std::mutex> lk(source_mtx_);
@@ -645,6 +685,7 @@ void WasapiEngine::push_in_app_audio(const float* pcm_48k_stereo, uint32_t frame
 }
 
 bool WasapiEngine::start() {
+    std::lock_guard<std::mutex> life_lk(lifecycle_mtx_);
     if (running_.load()) return true;
 
     // Resolve actual loopback capture ID for feedback loop prevention
@@ -675,6 +716,7 @@ bool WasapiEngine::start() {
         std::lock_guard<std::mutex> lk(workers_mtx_);
         for (auto& [id, w] : workers_) {
             if (w->active.load()) {
+                std::lock_guard<std::mutex> tlk(w->thread_mtx);
                 if (w->thread.joinable()) w->thread.join();
                 w->connected.store(true);
                 w->ring->clear();
@@ -683,9 +725,13 @@ bool WasapiEngine::start() {
         }
     }
 
-    if (whisper_active_.load()) {
-        whisper_ring_->clear();
-        whisper_thread_ = std::thread(&WasapiEngine::whisper_capture_loop, this);
+    {
+        std::lock_guard<std::mutex> wlk(whisper_thread_mtx_);
+        if (whisper_active_.load()) {
+            if (whisper_thread_.joinable()) whisper_thread_.join();
+            whisper_ring_->clear();
+            whisper_thread_ = std::thread(&WasapiEngine::whisper_capture_loop, this);
+        }
     }
 
     capture_thread_ = std::thread(&WasapiEngine::capture_loop, this);
@@ -709,11 +755,15 @@ bool WasapiEngine::start() {
 }
 
 void WasapiEngine::stop() {
+    std::lock_guard<std::mutex> life_lk(lifecycle_mtx_);
     if (!running_.exchange(false)) return;
 
     restore_passthrough_volume();
     if (capture_thread_.joinable()) capture_thread_.join();
-    if (whisper_thread_.joinable()) whisper_thread_.join();
+    {
+        std::lock_guard<std::mutex> wlk(whisper_thread_mtx_);
+        if (whisper_thread_.joinable()) whisper_thread_.join();
+    }
 
     std::vector<std::shared_ptr<OutputWorker>> snapshot;
     {
@@ -721,6 +771,7 @@ void WasapiEngine::stop() {
         for (auto& [id, w] : workers_) snapshot.push_back(w);
     }
     for (auto& w : snapshot) {
+        std::lock_guard<std::mutex> tlk(w->thread_mtx);
         if (w->thread.joinable()) w->thread.join();
         w->peak_level.store(0.0f);
     }
@@ -730,14 +781,22 @@ void WasapiEngine::stop() {
 void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t frame_count) {
     if (!pcm_48k_stereo || frame_count == 0) return;
 
+    std::lock_guard<std::mutex> dlk(dispatch_mtx_);
     const size_t total_samples = static_cast<size_t>(frame_count) * 2;
     dispatch_mix_buf_.assign(pcm_48k_stereo, pcm_48k_stereo + total_samples);
 
-    // Mix Whisper Mic if active and audio available
-    if (whisper_active_.load() && whisper_ring_->available_read() >= frame_count) {
-        dispatch_mic_buf_.resize(frame_count);
-        whisper_ring_->pop(dispatch_mic_buf_.data(), frame_count);
-        ListenerDsp::mix_whisper_mic(dispatch_mix_buf_.data(), dispatch_mic_buf_.data(), frame_count, 2, 0.25f, 1.25f);
+    // Consumer-side trimming on whisper_ring_ (safe in SPSC model) + Whisper Mic mix
+    if (whisper_active_.load()) {
+        const size_t avail_mic = whisper_ring_->available_read();
+        const size_t max_mic = static_cast<size_t>(frame_count) * 4;
+        if (avail_mic > max_mic) {
+            whisper_ring_->discard(avail_mic - frame_count);
+        }
+        if (whisper_ring_->available_read() >= frame_count) {
+            dispatch_mic_buf_.resize(frame_count);
+            whisper_ring_->pop(dispatch_mic_buf_.data(), frame_count);
+            ListenerDsp::mix_whisper_mic(dispatch_mix_buf_.data(), dispatch_mic_buf_.data(), frame_count, 2, 0.25f, 1.25f);
+        }
     }
 
     float peak = 0.0f;
@@ -746,7 +805,8 @@ void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t fr
     }
     capture_peak_.store(std::min(1.0f, peak));
 
-    // Fan out to isolated output workers
+    // Fan out to isolated output workers.
+    // Producer strictly calls push() only; each output consumer trims stale backlog itself (lock-free SPSC-safe).
     {
         std::lock_guard<std::mutex> lk(workers_mtx_);
         for (auto& [id, w] : workers_) {
@@ -755,11 +815,9 @@ void WasapiEngine::dispatch_audio_frame(const float* pcm_48k_stereo, uint32_t fr
             if (source_mode_.load() == AudioSourceMode::SystemLoopback && !active_capture_id_.empty() && id == active_capture_id_) {
                 continue;
             }
-            if (w->ring->available_write() < total_samples) {
-                // Keep output latency bounded if a Bluetooth endpoint stalls temporarily
-                w->ring->discard(total_samples);
+            if (w->ring->available_write() >= total_samples) {
+                w->ring->push(dispatch_mix_buf_.data(), total_samples);
             }
-            w->ring->push(dispatch_mix_buf_.data(), total_samples);
         }
     }
 
@@ -779,131 +837,139 @@ void WasapiEngine::capture_loop() {
     DWORD task_idx = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_idx);
 
-    const AudioSourceMode mode = source_mode_.load();
-    if (mode == AudioSourceMode::InAppMedia) {
-        while (running_.load() && source_mode_.load() == AudioSourceMode::InAppMedia) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const std::vector<float> silent_10ms(kDefaultFrameSamples * 2, 0.0f);
+
+    while (running_.load()) {
+        const AudioSourceMode mode = source_mode_.load();
+        if (mode == AudioSourceMode::InAppMedia) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
         }
-        if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
-        return;
-    }
 
-    if (mode == AudioSourceMode::TestTone) {
-        double phase_l = 0.0;
-        double phase_r = 0.0;
-        const double inc_l = 2.0 * 3.14159265358979323846 * 440.0 / kDefaultSampleRate;
-        const double inc_r = 2.0 * 3.14159265358979323846 * 554.365 / kDefaultSampleRate;
-        std::vector<float> buf(kDefaultFrameSamples * 2);
+        if (mode == AudioSourceMode::TestTone) {
+            double phase_l = 0.0;
+            double phase_r = 0.0;
+            const double inc_l = 2.0 * 3.14159265358979323846 * 440.0 / kDefaultSampleRate;
+            const double inc_r = 2.0 * 3.14159265358979323846 * 554.365 / kDefaultSampleRate;
+            std::vector<float> buf(kDefaultFrameSamples * 2);
 
-        auto next_tick = std::chrono::steady_clock::now();
-        while (running_.load() && source_mode_.load() == AudioSourceMode::TestTone) {
-            for (uint32_t f = 0; f < kDefaultFrameSamples; ++f) {
-                buf[f * 2] = 0.22f * static_cast<float>(std::sin(phase_l));
-                buf[f * 2 + 1] = 0.22f * static_cast<float>(std::sin(phase_r));
-                phase_l += inc_l;
-                phase_r += inc_r;
+            auto next_tick = std::chrono::steady_clock::now();
+            while (running_.load() && source_mode_.load() == AudioSourceMode::TestTone) {
+                for (uint32_t f = 0; f < kDefaultFrameSamples; ++f) {
+                    buf[f * 2] = 0.22f * static_cast<float>(std::sin(phase_l));
+                    buf[f * 2 + 1] = 0.22f * static_cast<float>(std::sin(phase_r));
+                    phase_l += inc_l;
+                    phase_r += inc_r;
+                }
+                dispatch_audio_frame(buf.data(), kDefaultFrameSamples);
+                next_tick += std::chrono::milliseconds(kFrameDurationMs);
+                auto now = std::chrono::steady_clock::now();
+                if (now - next_tick > std::chrono::milliseconds(40)) {
+                    next_tick = now;
+                }
+                std::this_thread::sleep_until(next_tick);
             }
-            dispatch_audio_frame(buf.data(), kDefaultFrameSamples);
-            next_tick += std::chrono::milliseconds(kFrameDurationMs);
-            std::this_thread::sleep_until(next_tick);
+            continue;
         }
-        if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
-        return;
-    }
 
-    // System Loopback Capture via WASAPI
-    IMMDeviceEnumerator* enumerator = nullptr;
-    IMMDevice* dev = nullptr;
-    IAudioClient* client = nullptr;
-    IAudioCaptureClient* cap_client = nullptr;
-    WAVEFORMATEX* mix_fmt = nullptr;
+        // System Loopback Capture via WASAPI (low-latency 20 ms buffer)
+        IMMDeviceEnumerator* enumerator = nullptr;
+        IMMDevice* dev = nullptr;
+        IAudioClient* client = nullptr;
+        IAudioCaptureClient* cap_client = nullptr;
+        WAVEFORMATEX* mix_fmt = nullptr;
 
-    if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
-                                   reinterpret_cast<void**>(&enumerator))) && enumerator) {
-        std::string target_id;
-        {
-            std::lock_guard<std::mutex> lk(source_mtx_);
-            target_id = loopback_device_id_;
-        }
-        dev = open_device_by_id(enumerator, target_id, eRender);
-        if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
-            if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
-                constexpr REFERENCE_TIME hns_buf = 400000; // 40ms
-                if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                                                 hns_buf, 0, mix_fmt, nullptr))) {
-                    if (SUCCEEDED(client->GetService(kIidIAudioCaptureClient, reinterpret_cast<void**>(&cap_client))) && cap_client) {
-                        client->Start();
+        if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                       reinterpret_cast<void**>(&enumerator))) && enumerator) {
+            std::string target_id;
+            {
+                std::lock_guard<std::mutex> lk(source_mtx_);
+                target_id = loopback_device_id_;
+            }
+            dev = open_device_by_id(enumerator, target_id, eRender, target_id.empty());
+            if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
+                if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
+                    constexpr REFERENCE_TIME hns_buf = 200000; // 20ms low-latency gaming capture
+                    if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                                     hns_buf, 0, mix_fmt, nullptr))) {
+                        if (SUCCEEDED(client->GetService(kIidIAudioCaptureClient, reinterpret_cast<void**>(&cap_client))) && cap_client) {
+                            client->Start();
+                        }
                     }
                 }
             }
         }
-    }
 
-    std::vector<float> accum_48k;
-    const std::vector<float> silent_10ms(kDefaultFrameSamples * 2, 0.0f);
-    auto last_dispatch = std::chrono::steady_clock::now();
+        std::vector<float> accum_48k;
+        auto last_dispatch = std::chrono::steady_clock::now();
 
-    while (running_.load() && source_mode_.load() == AudioSourceMode::SystemLoopback) {
-        if (!cap_client) {
-            // Fallback: pump silence so network clock sync never freezes if no render device exists
-            dispatch_audio_frame(silent_10ms.data(), kDefaultFrameSamples);
-            std::this_thread::sleep_for(std::chrono::milliseconds(kFrameDurationMs));
-            continue;
-        }
+        while (running_.load() && source_mode_.load() == AudioSourceMode::SystemLoopback) {
+            if (!cap_client) {
+                // Fallback: pump silence so network clock sync never freezes if no render device exists
+                dispatch_audio_frame(silent_10ms.data(), kDefaultFrameSamples);
+                std::this_thread::sleep_for(std::chrono::milliseconds(kFrameDurationMs));
+                continue;
+            }
 
-        UINT32 packet_frames = 0;
-        HRESULT hr = cap_client->GetNextPacketSize(&packet_frames);
-        if (FAILED(hr)) {
-            break;
-        }
+            UINT32 packet_frames = 0;
+            HRESULT hr = cap_client->GetNextPacketSize(&packet_frames);
+            if (FAILED(hr)) {
+                mark_devices_dirty();
+                break;
+            }
 
-        bool got_data = false;
-        while (packet_frames > 0 && running_.load()) {
-            BYTE* data = nullptr;
-            UINT32 num_frames = 0;
-            DWORD flags = 0;
-            hr = cap_client->GetBuffer(&data, &num_frames, &flags, nullptr, nullptr);
-            if (FAILED(hr)) break;
+            bool got_data = false;
+            while (packet_frames > 0 && running_.load()) {
+                BYTE* data = nullptr;
+                UINT32 num_frames = 0;
+                DWORD flags = 0;
+                hr = cap_client->GetBuffer(&data, &num_frames, &flags, nullptr, nullptr);
+                if (FAILED(hr)) break;
 
-            if (num_frames > 0) {
-                got_data = true;
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                    const uint32_t equiv_48k = static_cast<uint32_t>(std::llround(
-                        static_cast<double>(num_frames) * kDefaultSampleRate / mix_fmt->nSamplesPerSec));
-                    accum_48k.insert(accum_48k.end(), static_cast<size_t>(equiv_48k) * 2, 0.0f);
+                if (num_frames > 0) {
+                    got_data = true;
+                    if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
+                        const uint32_t equiv_48k = static_cast<uint32_t>(std::llround(
+                            static_cast<double>(num_frames) * kDefaultSampleRate / mix_fmt->nSamplesPerSec));
+                        accum_48k.insert(accum_48k.end(), static_cast<size_t>(equiv_48k) * 2, 0.0f);
+                    } else {
+                        auto pcm = decode_to_stereo_48k(data, num_frames, mix_fmt);
+                        accum_48k.insert(accum_48k.end(), pcm.begin(), pcm.end());
+                    }
+                }
+                cap_client->ReleaseBuffer(num_frames);
+
+                while (accum_48k.size() >= static_cast<size_t>(kDefaultFrameSamples) * 2) {
+                    dispatch_audio_frame(accum_48k.data(), kDefaultFrameSamples);
+                    accum_48k.erase(accum_48k.begin(), accum_48k.begin() + static_cast<size_t>(kDefaultFrameSamples) * 2);
+                    last_dispatch = std::chrono::steady_clock::now();
+                }
+
+                if (FAILED(cap_client->GetNextPacketSize(&packet_frames))) break;
+            }
+
+            if (!got_data) {
+                auto now = std::chrono::steady_clock::now();
+                if (now - last_dispatch >= std::chrono::milliseconds(6)) {
+                    dispatch_audio_frame(silent_10ms.data(), kDefaultFrameSamples);
+                    last_dispatch = now;
                 } else {
-                    auto pcm = decode_to_stereo_48k(data, num_frames, mix_fmt);
-                    accum_48k.insert(accum_48k.end(), pcm.begin(), pcm.end());
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
             }
-            cap_client->ReleaseBuffer(num_frames);
-
-            while (accum_48k.size() >= static_cast<size_t>(kDefaultFrameSamples) * 2) {
-                dispatch_audio_frame(accum_48k.data(), kDefaultFrameSamples);
-                accum_48k.erase(accum_48k.begin(), accum_48k.begin() + static_cast<size_t>(kDefaultFrameSamples) * 2);
-                last_dispatch = std::chrono::steady_clock::now();
-            }
-
-            if (FAILED(cap_client->GetNextPacketSize(&packet_frames))) break;
         }
 
-        if (!got_data) {
-            auto now = std::chrono::steady_clock::now();
-            if (now - last_dispatch >= std::chrono::milliseconds(15)) {
-                dispatch_audio_frame(silent_10ms.data(), kDefaultFrameSamples);
-                last_dispatch = now;
-            } else {
-                std::this_thread::sleep_for(std::chrono::milliseconds(3));
-            }
+        if (client) client->Stop();
+        if (mix_fmt) CoTaskMemFree(mix_fmt);
+        safe_release(cap_client);
+        safe_release(client);
+        safe_release(dev);
+        safe_release(enumerator);
+        if (running_.load() && source_mode_.load() == AudioSourceMode::SystemLoopback) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
 
-    if (client) client->Stop();
-    if (mix_fmt) CoTaskMemFree(mix_fmt);
-    safe_release(cap_client);
-    safe_release(client);
-    safe_release(dev);
-    safe_release(enumerator);
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
 }
 
@@ -922,10 +988,10 @@ void WasapiEngine::whisper_capture_loop() {
             std::lock_guard<std::mutex> lk(source_mtx_);
             target_id = whisper_device_id_;
         }
-        dev = open_device_by_id(enumerator, target_id, eCapture);
+        dev = open_device_by_id(enumerator, target_id, eCapture, target_id.empty());
         if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
             if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
-                if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 400000, 0, mix_fmt, nullptr))) {
+                if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 200000, 0, mix_fmt, nullptr))) {
                     if (SUCCEEDED(client->GetService(kIidIAudioCaptureClient, reinterpret_cast<void**>(&cap_client))) && cap_client) {
                         client->Start();
                     }
@@ -936,7 +1002,10 @@ void WasapiEngine::whisper_capture_loop() {
 
     while (running_.load() && whisper_active_.load() && cap_client) {
         UINT32 packet_frames = 0;
-        if (FAILED(cap_client->GetNextPacketSize(&packet_frames))) break;
+        if (FAILED(cap_client->GetNextPacketSize(&packet_frames))) {
+            mark_devices_dirty();
+            break;
+        }
         while (packet_frames > 0 && running_.load() && whisper_active_.load()) {
             BYTE* data = nullptr;
             UINT32 num_frames = 0;
@@ -949,15 +1018,14 @@ void WasapiEngine::whisper_capture_loop() {
                 for (size_t i = 0; i < mono_count; ++i) {
                     mono[i] = 0.5f * (stereo[i * 2] + stereo[i * 2 + 1]);
                 }
-                if (whisper_ring_->available_write() < mono_count) {
-                    whisper_ring_->discard(mono_count);
+                if (whisper_ring_->available_write() >= mono_count) {
+                    whisper_ring_->push(mono.data(), mono_count);
                 }
-                whisper_ring_->push(mono.data(), mono_count);
             }
             cap_client->ReleaseBuffer(num_frames);
             if (FAILED(cap_client->GetNextPacketSize(&packet_frames))) break;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 
     if (client) client->Stop();
@@ -983,11 +1051,18 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
     bool init_ok = false;
     if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
                                    reinterpret_cast<void**>(&enumerator))) && enumerator) {
-        dev = open_device_by_id(enumerator, worker->id, eRender);
-        ensure_endpoint_unmuted(dev);
+        dev = open_device_by_id(enumerator, worker->id, eRender, false);
+        bool skip_unmute = false;
+        {
+            std::lock_guard<std::mutex> plk(worker->profile_mtx);
+            skip_unmute = worker->profile.muted || (worker->profile.volume <= 0.005f);
+        }
+        if (dev && !skip_unmute) {
+            ensure_endpoint_unmuted(dev);
+        }
         if (dev && SUCCEEDED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) && client) {
             if (SUCCEEDED(client->GetMixFormat(&mix_fmt)) && mix_fmt) {
-                constexpr REFERENCE_TIME hns_buf = 300000; // 30ms buffer for responsive real-time volume/EQ + BT stability
+                constexpr REFERENCE_TIME hns_buf = 150000; // 15ms buffer for ultra-low-latency real-time gaming sync
                 if (SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, hns_buf, 0, mix_fmt, nullptr))) {
                     if (SUCCEEDED(client->GetBufferSize(&buffer_frames)) &&
                         SUCCEEDED(client->GetService(kIidIAudioRenderClient, reinterpret_cast<void**>(&render_client))) &&
@@ -1028,7 +1103,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
 
         const UINT32 avail_dst_frames = (buffer_frames > padding) ? (buffer_frames - padding) : 0;
         if (avail_dst_frames == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
 
@@ -1038,9 +1113,17 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
             static_cast<uint32_t>(std::llround(
                 static_cast<double>(avail_dst_frames) * kDefaultSampleRate / mix_fmt->nSamplesPerSec)));
 
-        const size_t avail_ring_frames = worker->ring->available_read() / 2;
+        // Consumer-side backlog trim: keeps all enabled outputs tightly aligned to live gaming audio (SPSC-safe).
+        const size_t max_ring_frames = std::max<size_t>(static_cast<size_t>(req_48k_frames) * 2, kDefaultFrameSamples * 2);
+        size_t avail_ring_frames = worker->ring->available_read() / 2;
+        if (avail_ring_frames > max_ring_frames) {
+            const size_t drop_frames = avail_ring_frames - static_cast<size_t>(req_48k_frames);
+            worker->ring->discard(drop_frames * 2);
+            avail_ring_frames = worker->ring->available_read() / 2;
+        }
         if (avail_ring_frames == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            worker->underruns.fetch_add(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
         }
 
@@ -1072,7 +1155,7 @@ void WasapiEngine::output_loop(std::shared_ptr<OutputWorker> worker) {
         }
 
         worker->frames_written.fetch_add(write_dst_frames);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     if (client) client->Stop();
@@ -1118,14 +1201,14 @@ CalibrationResult WasapiEngine::calibrate_endpoint(const std::string& device_id)
         return res;
     }
 
-    render_dev = open_device_by_id(enumerator, device_id, eRender);
-    ensure_endpoint_unmuted(render_dev);
-    cap_dev = open_device_by_id(enumerator, "", eCapture);
+    render_dev = open_device_by_id(enumerator, device_id, eRender, device_id.empty());
+    cap_dev = open_device_by_id(enumerator, "", eCapture, true);
     if (!render_dev || !cap_dev) {
         cleanup();
         res.message = "Missing output endpoint or microphone for acoustic calibration";
         return res;
     }
+    ensure_endpoint_unmuted(render_dev);
 
     if (FAILED(render_dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&render_client_ac))) ||
         FAILED(cap_dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&cap_client_ac))) ||
@@ -1159,17 +1242,22 @@ CalibrationResult WasapiEngine::calibrate_endpoint(const std::string& device_id)
     auto t0 = std::chrono::steady_clock::now();
     while (std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(120)) {
         UINT32 pkt = 0;
-        if (SUCCEEDED(cap_svc->GetNextPacketSize(&pkt)) && pkt > 0) {
+        while (SUCCEEDED(cap_svc->GetNextPacketSize(&pkt)) && pkt > 0) {
             BYTE* data = nullptr;
             UINT32 frames = 0;
             DWORD flags = 0;
-            if (SUCCEEDED(cap_svc->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) {
+            if (FAILED(cap_svc->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+            if (frames > 0 && !(flags & AUDCLNT_BUFFERFLAGS_SILENT)) {
                 auto st = decode_to_stereo_48k(data, frames, cap_fmt);
                 for (size_t i = 0; i + 1 < st.size(); i += 2) {
                     recorded_mono.push_back(0.5f * (st[i] + st[i + 1]));
                 }
-                cap_svc->ReleaseBuffer(frames);
+            } else if (frames > 0) {
+                const size_t eq = static_cast<size_t>(std::llround(
+                    static_cast<double>(frames) * kDefaultSampleRate / cap_fmt->nSamplesPerSec));
+                recorded_mono.insert(recorded_mono.end(), eq, 0.0f);
             }
+            cap_svc->ReleaseBuffer(frames);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
@@ -1184,21 +1272,24 @@ CalibrationResult WasapiEngine::calibrate_endpoint(const std::string& device_id)
     while (std::chrono::steady_clock::now() - play_start < std::chrono::milliseconds(900)) {
         if (sent_48k < total_48k) {
             UINT32 pad = 0;
-            render_client_ac->GetCurrentPadding(&pad);
-            UINT32 free_dst = (render_buf_frames > pad) ? (render_buf_frames - pad) : 0;
-            if (free_dst > 0) {
-                uint32_t max_48k = static_cast<uint32_t>(std::llround(
-                    static_cast<double>(free_dst) * kDefaultSampleRate / render_fmt->nSamplesPerSec));
-                uint32_t chunk_48k = std::min<uint32_t>(max_48k, static_cast<uint32_t>(total_48k - sent_48k));
-                UINT32 write_dst = std::min<UINT32>(
-                    free_dst,
-                    std::max<UINT32>(1, static_cast<UINT32>(std::llround(
-                        static_cast<double>(chunk_48k) * render_fmt->nSamplesPerSec / kDefaultSampleRate))));
-                BYTE* out_ptr = nullptr;
-                if (SUCCEEDED(render_svc->GetBuffer(write_dst, &out_ptr))) {
-                    encode_from_stereo_48k(chirp_stereo.data() + sent_48k * 2, chunk_48k, out_ptr, write_dst, render_fmt);
-                    render_svc->ReleaseBuffer(write_dst, 0);
-                    sent_48k += chunk_48k;
+            if (SUCCEEDED(render_client_ac->GetCurrentPadding(&pad))) {
+                UINT32 free_dst = (render_buf_frames > pad) ? (render_buf_frames - pad) : 0;
+                if (free_dst > 0) {
+                    uint32_t max_48k = static_cast<uint32_t>(std::llround(
+                        static_cast<double>(free_dst) * kDefaultSampleRate / render_fmt->nSamplesPerSec));
+                    uint32_t chunk_48k = std::min<uint32_t>(max_48k, static_cast<uint32_t>(total_48k - sent_48k));
+                    if (chunk_48k > 0) {
+                        UINT32 write_dst = std::min<UINT32>(
+                            free_dst,
+                            std::max<UINT32>(1, static_cast<UINT32>(std::llround(
+                                static_cast<double>(chunk_48k) * render_fmt->nSamplesPerSec / kDefaultSampleRate))));
+                        BYTE* out_ptr = nullptr;
+                        if (SUCCEEDED(render_svc->GetBuffer(write_dst, &out_ptr))) {
+                            encode_from_stereo_48k(chirp_stereo.data() + sent_48k * 2, chunk_48k, out_ptr, write_dst, render_fmt);
+                            render_svc->ReleaseBuffer(write_dst, 0);
+                            sent_48k += chunk_48k;
+                        }
+                    }
                 }
             }
         }

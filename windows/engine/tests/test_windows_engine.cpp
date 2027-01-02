@@ -8,10 +8,10 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
-#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -20,6 +20,14 @@
 
 using namespace syncsonic;
 using namespace syncsonic::win;
+
+#define CHECK(cond)                                                                          \
+    do {                                                                                     \
+        if (!(cond)) {                                                                       \
+            std::cerr << "[FAIL] " << __FILE__ << ":" << __LINE__ << ": " #cond << "\n";     \
+            std::exit(1);                                                                    \
+        }                                                                                    \
+    } while (0)
 
 static void test_wasapi_device_enumeration_and_testtone() {
     WasapiEngine engine;
@@ -38,19 +46,19 @@ static void test_wasapi_device_enumeration_and_testtone() {
             p.delay_ms = 25.0f;
             p.mono_downmix = true;
             engine.update_listener_profile(d.id, p);
-            assert(engine.set_output_enabled(d.id, true));
+            CHECK(engine.set_output_enabled(d.id, true));
         }
     }
 
-    assert(engine.start());
+    CHECK(engine.start());
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
-    assert(engine.is_running());
-    assert(engine.capture_peak_level() > 0.05f); // TestTone generator is actively producing signal
+    CHECK(engine.is_running());
+    CHECK(engine.capture_peak_level() > 0.05f); // TestTone generator is actively producing signal
 
     auto stats = engine.get_output_stats();
-    assert(stats.size() == render_devs.size());
+    CHECK(stats.size() == render_devs.size());
     engine.stop();
-    assert(!engine.is_running());
+    CHECK(!engine.is_running());
     std::cout << "[PASS] test_wasapi_device_enumeration_and_testtone\n";
 }
 
@@ -58,13 +66,15 @@ static void test_network_host_end_to_end_udp_sync() {
     NetworkHost host;
     const uint16_t ctrl_port = 47250;
     const uint16_t aud_port = 47251;
-    assert(host.start("TestRoom", "1234", AudioCodecType::ImaAdpcm, ctrl_port, aud_port));
+    CHECK(host.start("TestRoom", "1234", AudioCodecType::ImaAdpcm, ctrl_port, aud_port));
 
-    // Create UDP client socket simulating Android receiver on localhost
+    // Separate control & audio client sockets simulating Android receiver on localhost
     SOCKET cs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    assert(cs != INVALID_SOCKET);
+    SOCKET as = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    CHECK(cs != INVALID_SOCKET && as != INVALID_SOCKET);
     DWORD timeout = 500;
     setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    setsockopt(as, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
 
     sockaddr_in host_ctrl{};
     host_ctrl.sin_family = AF_INET;
@@ -81,13 +91,13 @@ static void test_network_host_end_to_end_udp_sync() {
 
     uint8_t rbuf[2048]{};
     int rn = recvfrom(cs, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
-    assert(rn > 0);
+    CHECK(rn > 0);
     PacketHeader rhdr{};
-    assert(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
-    assert(static_cast<PacketType>(rhdr.type) == PacketType::JoinAck);
+    CHECK(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
+    CHECK(static_cast<PacketType>(rhdr.type) == PacketType::JoinAck);
     JoinAckPayload ack{};
     std::memcpy(&ack, rbuf + sizeof(PacketHeader), sizeof(ack));
-    assert(ack.accepted == 0);
+    CHECK(ack.accepted == 0);
 
     // 2. Correct PIN must be accepted
     std::snprintf(bad_req.pin, sizeof(bad_req.pin), "1234");
@@ -96,13 +106,13 @@ static void test_network_host_end_to_end_udp_sync() {
            reinterpret_cast<sockaddr*>(&host_ctrl), sizeof(host_ctrl));
 
     rn = recvfrom(cs, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
-    assert(rn > 0);
-    assert(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
+    CHECK(rn > 0);
+    CHECK(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
     std::memcpy(&ack, rbuf + sizeof(PacketHeader), sizeof(ack));
-    assert(ack.accepted == 1);
-    assert(ack.session_id >= 100);
+    CHECK(ack.accepted == 1);
+    CHECK(ack.session_id >= 100);
 
-    // 3. Send ClockPing on audio port & receive ClockPong
+    // 3. Send ClockPing on separate audio socket & receive ClockPong
     sockaddr_in host_aud{};
     host_aud.sin_family = AF_INET;
     host_aud.sin_port = htons(aud_port);
@@ -112,34 +122,36 @@ static void test_network_host_end_to_end_udp_sync() {
     ping.seq = 1;
     ping.client_t1_us = NetworkHost::monotonic_us();
     auto ping_pkt = serialize_packet(PacketType::ClockPing, &ping, sizeof(ping));
-    sendto(cs, reinterpret_cast<const char*>(ping_pkt.data()), static_cast<int>(ping_pkt.size()), 0,
+    sendto(as, reinterpret_cast<const char*>(ping_pkt.data()), static_cast<int>(ping_pkt.size()), 0,
            reinterpret_cast<sockaddr*>(&host_aud), sizeof(host_aud));
 
-    rn = recvfrom(cs, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
-    assert(rn > 0);
-    assert(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
-    assert(static_cast<PacketType>(rhdr.type) == PacketType::ClockPong);
+    rn = recvfrom(as, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
+    CHECK(rn > 0);
+    CHECK(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
+    CHECK(static_cast<PacketType>(rhdr.type) == PacketType::ClockPong);
 
     // 4. Broadcast audio frame from host and verify client receives + decodes it
     std::vector<float> tone(480 * 2, 0.35f);
     host.broadcast_audio(tone.data(), 480);
 
-    rn = recvfrom(cs, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
-    assert(rn > static_cast<int>(sizeof(PacketHeader) + sizeof(AudioFrameHeader)));
-    assert(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
-    assert(static_cast<PacketType>(rhdr.type) == PacketType::AudioFrame);
+    rn = recvfrom(as, reinterpret_cast<char*>(rbuf), sizeof(rbuf), 0, nullptr, nullptr);
+    CHECK(rn > static_cast<int>(sizeof(PacketHeader) + sizeof(AudioFrameHeader)));
+    CHECK(parse_packet_header(rbuf, static_cast<size_t>(rn), rhdr));
+    CHECK(static_cast<PacketType>(rhdr.type) == PacketType::AudioFrame);
+    CHECK(rhdr.payload_size >= sizeof(AudioFrameHeader));
 
     AudioFrameHeader fhdr{};
     std::memcpy(&fhdr, rbuf + sizeof(PacketHeader), sizeof(fhdr));
-    assert(fhdr.frame_samples == 480);
+    CHECK(fhdr.frame_samples == 480);
 
     std::vector<float> decoded;
     const uint8_t* enc_ptr = rbuf + sizeof(PacketHeader) + sizeof(AudioFrameHeader);
     const size_t enc_len = rhdr.payload_size - sizeof(AudioFrameHeader);
     uint32_t dec_frames = AudioCodec::decode(AudioCodecType::ImaAdpcm, enc_ptr, enc_len, fhdr.channels, decoded);
-    assert(dec_frames == 480);
-    assert(std::fabs(decoded[0] - 0.35f) < 0.02f);
+    CHECK(dec_frames == 480);
+    CHECK(std::fabs(decoded[0] - 0.35f) < 0.02f);
 
+    closesocket(as);
     closesocket(cs);
     host.stop();
     std::cout << "[PASS] test_network_host_end_to_end_udp_sync\n";
@@ -147,10 +159,10 @@ static void test_network_host_end_to_end_udp_sync() {
 
 static void test_c_api_smoke() {
     SyncSonicHandle h = ss_create();
-    assert(h != nullptr);
+    CHECK(h != nullptr);
     char ips[256]{};
     int cnt = ss_get_local_ips(h, ips, sizeof(ips));
-    assert(cnt >= 1);
+    CHECK(cnt >= 1);
     ss_destroy(h);
     std::cout << "[PASS] test_c_api_smoke (IPs: " << ips << ")\n";
 }
@@ -190,8 +202,8 @@ static void test_in_app_media_player_wav() {
     }
 
     SyncSonicHandle h = ss_create();
-    assert(h != nullptr);
-    assert(ss_media_play(h, wav_path.c_str()) == 1);
+    CHECK(h != nullptr);
+    CHECK(ss_media_play(h, wav_path.c_str()) == 1);
     float max_peak = 0.0f;
     for (int i = 0; i < 100; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
@@ -205,11 +217,11 @@ static void test_in_app_media_player_wav() {
                   << " pos=" << st.position_ms << " dur=" << st.duration_ms
                   << " peak=" << max_peak << " err=" << st.error << "\n";
     }
-    assert(st.error[0] == '\0');
-    assert(max_peak > 0.05f);
     ss_media_stop(h);
     ss_destroy(h);
     std::remove(wav_path.c_str());
+    CHECK(st.error[0] == '\0');
+    CHECK(max_peak > 0.05f);
     std::cout << "[PASS] test_in_app_media_player_wav (MediaFoundation -> WasapiEngine verified)\n";
 }
 

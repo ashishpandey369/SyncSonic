@@ -52,6 +52,7 @@ private:
     mutable std::mutex state_mtx_;
     MediaStatus status_;
 
+    std::mutex lifecycle_mtx_;
     std::atomic<uint64_t> play_gen_{0};
     std::atomic<bool> stop_flag_{false};
     std::atomic<bool> paused_flag_{false};
