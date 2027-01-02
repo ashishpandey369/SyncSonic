@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
-#include <string>
+#include <limits>
 #include <vector>
 
 namespace syncsonic {
@@ -79,7 +79,10 @@ struct ClockSyncPayload {
 #pragma pack(pop)
 
 inline std::vector<uint8_t> serialize_packet(PacketType type, const void* payload, uint32_t payload_size, uint8_t flags = 0) {
-    std::vector<uint8_t> out(sizeof(PacketHeader) + payload_size);
+    if (payload_size > std::numeric_limits<size_t>::max() - sizeof(PacketHeader)) {
+        return {};
+    }
+    std::vector<uint8_t> out(sizeof(PacketHeader) + static_cast<size_t>(payload_size));
     PacketHeader hdr;
     hdr.type = static_cast<uint8_t>(type);
     hdr.flags = flags;
@@ -92,10 +95,10 @@ inline std::vector<uint8_t> serialize_packet(PacketType type, const void* payloa
 }
 
 inline bool parse_packet_header(const uint8_t* data, size_t len, PacketHeader& out_hdr) {
-    if (len < sizeof(PacketHeader)) return false;
+    if (!data || len < sizeof(PacketHeader)) return false;
     std::memcpy(&out_hdr, data, sizeof(PacketHeader));
     if (out_hdr.magic != kProtocolMagic || out_hdr.version != kProtocolVersion) return false;
-    if (sizeof(PacketHeader) + out_hdr.payload_size > len) return false;
+    if (out_hdr.payload_size > len - sizeof(PacketHeader)) return false;
     return true;
 }
 

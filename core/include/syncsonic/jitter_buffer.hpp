@@ -71,6 +71,8 @@ private:
     std::vector<float> active_pcm_;
     double read_cursor_ = 0.0;
     int64_t active_pts_us_ = 0;
+    uint32_t active_seq_ = 0;
+    bool has_active_seq_ = false;
     bool started_ = false;
 
     double last_drift_ms_ = 0.0;

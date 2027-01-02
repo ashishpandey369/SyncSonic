@@ -1,7 +1,9 @@
 #include "syncsonic/codec.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 
 namespace syncsonic {
 
@@ -25,12 +27,13 @@ constexpr int kStepTable[89] = {
 };
 
 inline int16_t float_to_pcm16(float x) {
+    if (!std::isfinite(x)) return 0;
     float c = std::clamp(x, -1.0f, 1.0f);
     return static_cast<int16_t>(std::lrintf(c * 32767.0f));
 }
 
 inline float pcm16_to_float(int16_t s) {
-    return static_cast<float>(s) / 32767.0f;
+    return std::clamp(static_cast<float>(s) / 32767.0f, -1.0f, 1.0f);
 }
 
 uint8_t encode_adpcm_nibble(int16_t sample, AdpcmChannelState& state) {
@@ -111,14 +114,24 @@ size_t AudioCodec::encode(
         return 0;
     }
 
+    if (static_cast<uint64_t>(frame_count) > std::numeric_limits<size_t>::max() / (static_cast<size_t>(channels) * sizeof(int16_t))) {
+        out_bytes.clear();
+        return 0;
+    }
+
     const size_t total_samples = static_cast<size_t>(frame_count) * channels;
     if (codec == AudioCodecType::Pcm16) {
         out_bytes.resize(total_samples * sizeof(int16_t));
-        auto* dst = reinterpret_cast<int16_t*>(out_bytes.data());
         for (size_t i = 0; i < total_samples; ++i) {
-            dst[i] = float_to_pcm16(interleaved_pcm[i]);
+            const int16_t s = float_to_pcm16(interleaved_pcm[i]);
+            std::memcpy(out_bytes.data() + i * sizeof(int16_t), &s, sizeof(int16_t));
         }
         return out_bytes.size();
+    }
+
+    if (codec != AudioCodecType::ImaAdpcm) {
+        out_bytes.clear();
+        return 0;
     }
 
     // IMA-ADPCM: header + initial predictor states (first frame) + nibbles for remaining frames
@@ -128,15 +141,24 @@ size_t AudioCodec::encode(
         states[ch].index = 0;
     }
 
-    const uint32_t rem_frames = frame_count > 0 ? frame_count - 1 : 0;
-    const size_t total_nibbles = static_cast<size_t>(rem_frames) * channels;
-    const size_t nibble_bytes = (total_nibbles + 1) / 2;
-    const size_t header_bytes = sizeof(AdpcmBlockHeader) + channels * sizeof(AdpcmChannelState);
+    const uint32_t rem_frames = frame_count - 1;
+    const uint64_t total_nibbles_u64 = static_cast<uint64_t>(rem_frames) * channels;
+    const uint64_t nibble_bytes_u64 = (total_nibbles_u64 / 2) + (total_nibbles_u64 & 1);
+    const size_t header_bytes = sizeof(AdpcmBlockHeader) + static_cast<size_t>(channels) * kAdpcmStateWireBytes;
+    if (nibble_bytes_u64 > std::numeric_limits<size_t>::max() - header_bytes) {
+        out_bytes.clear();
+        return 0;
+    }
+    const size_t nibble_bytes = static_cast<size_t>(nibble_bytes_u64);
 
     out_bytes.assign(header_bytes + nibble_bytes, 0);
     AdpcmBlockHeader hdr{frame_count};
     std::memcpy(out_bytes.data(), &hdr, sizeof(hdr));
-    std::memcpy(out_bytes.data() + sizeof(hdr), states.data(), channels * sizeof(AdpcmChannelState));
+    uint8_t* state_ptr = out_bytes.data() + sizeof(hdr);
+    for (uint16_t ch = 0; ch < channels; ++ch) {
+        std::memcpy(state_ptr + static_cast<size_t>(ch) * kAdpcmStateWireBytes, &states[ch].predictor, sizeof(int32_t));
+        std::memcpy(state_ptr + static_cast<size_t>(ch) * kAdpcmStateWireBytes + sizeof(int32_t), &states[ch].index, sizeof(int8_t));
+    }
 
     uint8_t* nibble_ptr = out_bytes.data() + header_bytes;
     size_t nib_idx = 0;
@@ -169,16 +191,27 @@ uint32_t AudioCodec::decode(
 
     if (codec == AudioCodecType::Pcm16) {
         const size_t total_samples = byte_len / sizeof(int16_t);
-        const uint32_t frame_count = static_cast<uint32_t>(total_samples / channels);
-        out_pcm.resize(static_cast<size_t>(frame_count) * channels);
-        const auto* src = reinterpret_cast<const int16_t*>(bytes);
+        const size_t frames_sz = total_samples / channels;
+        if (frames_sz > std::numeric_limits<uint32_t>::max()) {
+            out_pcm.clear();
+            return 0;
+        }
+        const uint32_t frame_count = static_cast<uint32_t>(frames_sz);
+        out_pcm.resize(frames_sz * channels);
         for (size_t i = 0; i < out_pcm.size(); ++i) {
-            out_pcm[i] = pcm16_to_float(src[i]);
+            int16_t s = 0;
+            std::memcpy(&s, bytes + i * sizeof(int16_t), sizeof(int16_t));
+            out_pcm[i] = pcm16_to_float(s);
         }
         return frame_count;
     }
 
-    const size_t header_bytes = sizeof(AdpcmBlockHeader) + channels * sizeof(AdpcmChannelState);
+    if (codec != AudioCodecType::ImaAdpcm) {
+        out_pcm.clear();
+        return 0;
+    }
+
+    const size_t header_bytes = sizeof(AdpcmBlockHeader) + static_cast<size_t>(channels) * kAdpcmStateWireBytes;
     if (byte_len < header_bytes) {
         out_pcm.clear();
         return 0;
@@ -191,15 +224,21 @@ uint32_t AudioCodec::decode(
         return 0;
     }
 
-    std::vector<AdpcmChannelState> states(channels);
-    std::memcpy(states.data(), bytes + sizeof(hdr), channels * sizeof(AdpcmChannelState));
-
     const uint32_t rem_frames = hdr.frame_count - 1;
-    const size_t needed_nibbles = static_cast<size_t>(rem_frames) * channels;
-    const size_t needed_bytes = header_bytes + (needed_nibbles + 1) / 2;
-    if (byte_len < needed_bytes) {
+    const uint64_t avail_payload = static_cast<uint64_t>(byte_len - header_bytes);
+    const uint64_t needed_nibbles = static_cast<uint64_t>(rem_frames) * channels;
+    const uint64_t needed_payload = (needed_nibbles / 2) + (needed_nibbles & 1);
+    if (avail_payload < needed_payload ||
+        static_cast<uint64_t>(hdr.frame_count) > std::numeric_limits<size_t>::max() / channels) {
         out_pcm.clear();
         return 0;
+    }
+
+    std::vector<AdpcmChannelState> states(channels);
+    const uint8_t* state_ptr = bytes + sizeof(hdr);
+    for (uint16_t ch = 0; ch < channels; ++ch) {
+        std::memcpy(&states[ch].predictor, state_ptr + static_cast<size_t>(ch) * kAdpcmStateWireBytes, sizeof(int32_t));
+        std::memcpy(&states[ch].index, state_ptr + static_cast<size_t>(ch) * kAdpcmStateWireBytes + sizeof(int32_t), sizeof(int8_t));
     }
 
     out_pcm.resize(static_cast<size_t>(hdr.frame_count) * channels);

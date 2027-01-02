@@ -18,6 +18,8 @@ struct AdpcmChannelState {
     int32_t predictor = 0;
     int8_t index = 0;
 };
+// Wire size per channel state: 4-byte predictor + 1-byte index (no padding).
+inline constexpr size_t kAdpcmStateWireBytes = sizeof(int32_t) + sizeof(int8_t);
 
 class AudioCodec {
 public:
