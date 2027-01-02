@@ -39,7 +39,7 @@ public:
     explicit SyncJitterBuffer(
         uint32_t sample_rate = kDefaultSampleRate,
         uint16_t channels = kDefaultChannels,
-        float target_buffer_ms = 60.0f);
+        float target_buffer_ms = 20.0f);
 
     void configure(uint32_t sample_rate, uint16_t channels, float target_buffer_ms);
     void reset();

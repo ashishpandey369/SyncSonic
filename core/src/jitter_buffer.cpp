@@ -56,7 +56,7 @@ SyncJitterBuffer::SyncJitterBuffer(uint32_t sample_rate, uint16_t channels, floa
 void SyncJitterBuffer::configure(uint32_t sample_rate, uint16_t channels, float target_buffer_ms) {
     sample_rate_ = std::max<uint32_t>(8000, sample_rate);
     channels_ = std::clamp<uint16_t>(channels, 1, 2);
-    target_buffer_ms_ = std::clamp(target_buffer_ms, 20.0f, 300.0f);
+    target_buffer_ms_ = std::clamp(target_buffer_ms, 5.0f, 300.0f);
     reset();
 }
 
@@ -144,13 +144,13 @@ void SyncJitterBuffer::pull_audio(int64_t current_host_time_us, float* out_pcm, 
     const double drift_us = static_cast<double>(current_host_time_us) - effective_pts_us;
     last_drift_ms_ = drift_us / 1000.0;
 
-    // Hard resync if drift exceeds 45 ms (e.g. after Wi-Fi hiccup)
-    if (last_drift_ms_ < -45.0) {
+    // Hard resync if drift exceeds 25 ms (tight gaming sync)
+    if (last_drift_ms_ < -25.0) {
         // Playing ahead of schedule: output silence and wait for host clock to catch up
         rate_ratio_ = 1.0;
         return;
     }
-    if (last_drift_ms_ > 45.0 && !queue_.empty()) {
+    if (last_drift_ms_ > 25.0 && !queue_.empty()) {
         while (queue_.size() > 1 && queue_.front().pts_us < current_host_time_us) {
             queue_.pop_front();
         }
@@ -167,8 +167,8 @@ void SyncJitterBuffer::pull_audio(int64_t current_host_time_us, float* out_pcm, 
         rate_ratio_ = 1.0;
         last_drift_ms_ = 0.0;
     } else {
-        // Smooth proportional rate control (+/- 0.4%) to track master clock without pitch artifacts
-        rate_ratio_ = 1.0 + std::clamp(last_drift_ms_ * 0.00018, -0.004, 0.004);
+        // Smooth proportional rate control (+/- 0.8%) to lock tightly to master clock without pitch artifacts
+        rate_ratio_ = 1.0 + std::clamp(last_drift_ms_ * 0.00032, -0.008, 0.008);
     }
 
     for (uint32_t out_f = 0; out_f < requested_frames; ++out_f) {
