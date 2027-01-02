@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -328,7 +329,10 @@ fun SettingsAndMultiEarSheet(
                     }
 
                     val presets = listOf("Normal", "Bass", "Vocal", "Treble", "Cinema")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         presets.forEachIndexed { idx, label ->
                             FilterChip(selected = prof.eqPreset == idx, onClick = { vm.updateProfile { it.copy(eqPreset = idx) } }, label = { Text(label, fontSize = 11.sp) })
                         }

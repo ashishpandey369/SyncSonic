@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -138,7 +139,11 @@ fun NowPlayingSheet(
                         )
                     } else {
                         val activeIndex = lyrics.indexOfLast { it.timeMs <= playerState.positionMs }.coerceAtLeast(0)
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(activeIndex) {
+                            listState.animateScrollToItem(activeIndex)
+                        }
+                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             itemsIndexed(lyrics) { idx, line ->
                                 val isActive = idx == activeIndex
                                 val blurMod = if (!isActive && appearance.blurUnfocusedLyrics) {
@@ -248,15 +253,26 @@ fun NowPlayingSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            // Seek Slider
+            // Seek Slider (seek on drag finish to avoid audio buffering stutter while scrubbing)
             if (!track.isRadio && playerState.durationMs > 0) {
+                val maxDur = playerState.durationMs.toFloat().coerceAtLeast(1f)
+                var isScrubbing by remember(track.id) { mutableStateOf(false) }
+                var scrubPos by remember(track.id) { mutableFloatStateOf(0f) }
+                val shownPos = if (isScrubbing) scrubPos else playerState.positionMs.toFloat().coerceIn(0f, maxDur)
                 Slider(
-                    value = playerState.positionMs.toFloat().coerceIn(0f, playerState.durationMs.toFloat()),
-                    onValueChange = { onSeek(it.toLong()) },
-                    valueRange = 0f..playerState.durationMs.toFloat().coerceAtLeast(1f)
+                    value = shownPos,
+                    onValueChange = {
+                        isScrubbing = true
+                        scrubPos = it
+                    },
+                    onValueChangeFinished = {
+                        isScrubbing = false
+                        onSeek(scrubPos.toLong())
+                    },
+                    valueRange = 0f..maxDur
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatMs(playerState.positionMs), color = Color(0xFF94A3B8), fontSize = 11.sp)
+                    Text(formatMs(shownPos.toLong()), color = Color(0xFF94A3B8), fontSize = 11.sp)
                     Text(formatMs(playerState.durationMs), color = Color(0xFF94A3B8), fontSize = 11.sp)
                 }
             }

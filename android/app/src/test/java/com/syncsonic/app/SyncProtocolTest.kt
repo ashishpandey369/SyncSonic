@@ -5,8 +5,11 @@ import com.syncsonic.app.audio.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class SyncProtocolTest {
     @Test
@@ -49,10 +52,38 @@ class SyncProtocolTest {
     }
 
     @Test
+    fun parseHeaderRejectsOverflowAndBadMagic() {
+        val bb = ByteBuffer.allocate(SyncProtocol.HEADER_SIZE).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putInt(SyncProtocol.MAGIC)
+        bb.putShort(SyncProtocol.VERSION)
+        bb.put(SyncProtocol.TYPE_AUDIO_FRAME)
+        bb.put(0)
+        bb.putInt(0x7FFFFFF8) // would overflow HEADER_SIZE + payloadSize
+        assertNull(SyncProtocol.parseHeader(bb.array(), SyncProtocol.HEADER_SIZE))
+
+        val badMagic = bb.array().copyOf()
+        badMagic[0] = 0
+        assertNull(SyncProtocol.parseHeader(badMagic, badMagic.size))
+        assertNull(SyncProtocol.parseHeader(bb.array(), 4))
+    }
+
+    @Test
+    fun utf8RoomNameTruncationNeverSplitsCodepoint() {
+        val longUtf8 = "é".repeat(40) // 2 bytes per char -> 80 bytes
+        val pkt = SyncProtocol.buildDiscoveryBeacon(longUtf8, 47201, false, 1, 48000, 2, 0)
+        val parsed = SyncProtocol.parseDiscoveryBeacon("127.0.0.1", pkt, pkt.size, 0L)
+        assertNotNull(parsed)
+        assertFalse(parsed!!.roomName.contains('\uFFFD'))
+    }
+
+    @Test
     fun updateVersionComparison() {
         assertTrue(UpdateChecker.isNewerVersion("1.2.0", "v1.2.1"))
         assertTrue(UpdateChecker.isNewerVersion("1.2.0", "v2.0.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.2.0", "v1.2.0"))
         assertFalse(UpdateChecker.isNewerVersion("1.2.0", "v1.1.2"))
+        // Pre-release must NOT compare newer than stable release of the same version
+        assertFalse(UpdateChecker.isNewerVersion("1.4.0", "v1.4.0-alpha.2"))
+        assertTrue(UpdateChecker.isNewerVersion("1.4.0-alpha.2", "v1.4.0"))
     }
 }

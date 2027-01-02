@@ -268,12 +268,12 @@ fun SyncSonicScreen(
                                 vm.dismissUpdatePrompt()
                                 val targetUri = Uri.parse("market://details?id=${context.packageName}")
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, targetUri)) }
-                                    .onFailure { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl))) }
+                                    .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl))) } }
                             } else if (upd.downloadUrl.endsWith(".apk", ignoreCase = true)) {
                                 vm.startInAppUpdateDownload(upd)
                             } else {
                                 vm.dismissUpdatePrompt()
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl)))
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upd.downloadUrl))) }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGreen)
@@ -302,7 +302,7 @@ fun SyncSonicScreen(
         ConnectivityGuideDialog(
             windowsReleaseUrl = windowsReleaseUrl,
             onCopyWindowsLink = { clipboard.setText(AnnotatedString(windowsReleaseUrl)) },
-            onOpenWindowsDownload = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(windowsReleaseUrl))) },
+            onOpenWindowsDownload = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(windowsReleaseUrl))) } },
             onDismiss = { showGuideDialog = false }
         )
     }
@@ -380,7 +380,7 @@ fun SyncSonicScreen(
                                 text = { Text("Download Windows App (.exe)", color = TextPrimary) },
                                 onClick = {
                                     menuExpanded = false
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(windowsReleaseUrl)))
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(windowsReleaseUrl))) }
                                 }
                             )
                             DropdownMenuItem(
@@ -657,7 +657,7 @@ fun SyncSonicScreen(
                 onNext = { vm.playNext() },
                 onPrev = { vm.playPrevious() },
                 onDownload = { vm.downloadTrack(it) },
-                onOpenMultiEar = { showNowPlaying = false; showSettings = true },
+                onOpenMultiEar = { showNowPlaying = false; settingsInitialTab = 0; showSettings = true },
                 onClose = { showNowPlaying = false }
             )
         }
