@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "SyncSonic"
             VALUE "FileDescription", "SyncSonic Multi-Bluetooth & Wi-Fi Audio Engine"
-            VALUE "FileVersion", "1.4.1.0"
+            VALUE "FileVersion", "1.4.2.0"
             VALUE "InternalName", "syncsonic_engine.dll"
             VALUE "OriginalFilename", "syncsonic_engine.dll"
             VALUE "ProductName", "SyncSonic"
-            VALUE "ProductVersion", "1.4.1.0"
+            VALUE "ProductVersion", "1.4.2.0"
         END
     END
     BLOCK "VarFileInfo"
