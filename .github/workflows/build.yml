@@ -31,6 +31,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish Compressed Standalone Windows .exe
         run: |
+          dotnet build windows/app/Tests/SyncSonic.Windows.Tests.csproj -c Release --no-restore || dotnet build windows/app/Tests/SyncSonic.Windows.Tests.csproj -c Release
           dotnet publish windows/app/SyncSonic.Windows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist/win-compressed
       - name: Build Windows Setup Installer (Inno Setup)
         shell: powershell
@@ -102,7 +103,7 @@ jobs:
 
   release:
     needs: [ windows, android ]
-    if: always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    if: needs.windows.result == 'success' && needs.android.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write

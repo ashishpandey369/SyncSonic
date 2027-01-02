@@ -2,6 +2,23 @@
 
 All releases from **`v1.3.5`** onward are **Stable** builds.
 
+## v1.4.3 — Stable (Ultra-Low-Latency Gaming Sync & Full Bug-Audit Fixes)
+**Low-Latency Gaming & Simultaneous Output:**
+- **Cut ~60 ms of hardcoded streaming lag:** Lowered network presentation target from `80 ms` to **`20 ms`** on both Windows (`NetworkHost`) and Android (`HostCaptureService`).
+- **Tightened jitter buffer for real-time gaming:** Default buffer reduced to **`20 ms`** (configurable down to `5 ms`), hard-resync threshold tightened from `45 ms` to **`25 ms`**, and clock-drift tracking increased to `±0.8%` for faster lock-on.
+- **Lowered WASAPI & Android hardware buffers:** Reduced Windows WASAPI capture/render buffers to **`20 ms` / `15 ms`** with `1 ms` real-time wakeup polling; reduced Android `AudioTrack` / `AudioRecord` buffers with `PERFORMANCE_MODE_LOW_LATENCY`.
+- **True parallel multi-output playback on Android:** Gave each selected output `AudioTrack` its own writer thread fed by the exact same frame so Phone Speaker + Bluetooth/wired earphones play simultaneously instead of sequentially at half speed.
+- **Consumer-side ring-buffer trimming:** All enabled Windows output workers trim stale backlog on their own consumer thread (100% SPSC-safe), keeping every output locked to live game audio with zero drift buildup.
+
+**Fixed (Critical / High / Medium):**
+- **Core (`v1.4.1`):** Fixed `AdpcmChannelState` padding bytes on the wire (explicit 5-byte unaligned-safe serialization), `AudioCodec::decode` 32-bit integer overflow, `parse_packet_header` overflow/null checks, premature playback start & destructive negative-drift resync loop in `SyncJitterBuffer`, off-by-one sample drop per 10 ms frame, `NaN`/`Inf` poisoning in DSP/calibrator/codec, and replaced `assert` with always-on `CHECK` macros.
+- **Windows Engine (`v1.4.2`):** Fixed `SpscRingBuffer` producer-side `discard()` race, concurrent `dispatch_audio_frame()` race & dead `capture_loop()` on live source switch, `NetworkHost::stop()` socket close race, `Pcm16` MTU fragmentation (>1500 B split into ≤240-frame chunks), `SO_EXCLUSIVEADDRUSE`, multi-homed directed subnet broadcast via `GetAdaptersAddresses`, separate control/audio client addressing, `MediaPlayer` format-change/error handling & null-sample spin, 24-bit packed PCM + `nBlockAlign`, passthrough volume races, silent fallback speaker bug, `calibrate_endpoint()` `AUDCLNT_BUFFERFLAGS_SILENT`/192 kHz bugs, and `extern "C"` exception boundaries.
+- **Windows App & Android (`v1.4.3`):** Fixed `_engine` use-after-free on exit/update while calibrating, UTF-8 vs. ANSI P/Invoke marshaling (`NativeBridge.cs`), updater path traversal / untrusted URI execution / `X`-close cancellation, atomic `.part` downloads, JSON type-mismatch aborts, `ScanLocalLibrary()` filter order, null-safe atomic `settings.json`, hot-plug cutting off in-app playback, async search/radio/lyrics races, EOF loop, offline update badge, Light-theme brush resources, Android port 47200 discovery/host collision (`pauseDiscovery`/`resumeDiscovery`), API 34+ `foregroundServiceType` crash + `MediaProjection.Callback`, `ReceiverHandle*` native UAF, JNI `channels`/bounds/null checks, `prepareForPackageInstall()` destroying `musicPlayer`, `READ_MEDIA_AUDIO` / `READ_EXTERNAL_STORAGE` permissions, `UpdateChecker` SemVer pre-release & relative redirects, `MusicCatalogRepository` atomic downloads & content URIs, float PCM audio tee, ViewModel races, `MainActivity` saved-state persistence, lyrics auto-scroll, scrub-on-release seek slider, EQ chip scroll, and unguarded external intents.
+- **CI & Installer:** Required `android` job success before GitHub Release creation, added Windows test build check in CI, and prevented duplicate Windows Firewall rules on installer upgrade.
+
+**Note on Wire Format:**
+- `v1.4.1+` packs IMA-ADPCM per-channel state explicitly to 5 bytes (previously 8 bytes with 3 compiler padding bytes). Please update **both** Windows and Android clients to `v1.4.3+` for cross-device IMA-ADPCM streaming.
+
 ## v1.4.0 — Stable
 **Fixed (Critical Compatibility Fix):**
 - **Fixed crash on other Windows laptops (`libwinpthread-1.dll` missing):** Changed MinGW link options in `windows/engine/CMakeLists.txt` to `-static -static-libgcc -static-libstdc++` so `syncsonic_engine.dll` no longer requires external MinGW runtime DLLs (`libwinpthread-1.dll`, `libstdc++-6.dll`, `libgcc_s_seh-1.dll`) that aren't present on clean Windows 10/11 PCs.
