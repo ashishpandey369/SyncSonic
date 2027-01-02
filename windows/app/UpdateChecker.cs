@@ -4,6 +4,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SyncSonic.Windows;
@@ -32,26 +33,57 @@ public static class UpdateChecker
     }
 
     public static Version CurrentVersion =>
-        Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 3, 1, 0);
+        Assembly.GetExecutingAssembly().GetName().Version ?? new Version(1, 4, 1, 0);
 
-    public static async Task<UpdateReleaseInfo?> CheckForUpdateAsync()
+    public static bool IsAllowedHttpsUrl(string url, out Uri? parsed)
+    {
+        parsed = null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        var host = uri.Host.ToLowerInvariant();
+        if (host != "github.com" && host != "api.github.com" && host != "objects.githubusercontent.com" &&
+            !host.EndsWith(".githubusercontent.com", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        parsed = uri;
+        return true;
+    }
+
+    public static string SanitizeAssetFileName(string rawName)
+    {
+        var leaf = Path.GetFileName(rawName ?? "");
+        foreach (var ch in Path.GetInvalidFileNameChars())
+        {
+            leaf = leaf.Replace(ch, '_');
+        }
+        leaf = leaf.Trim().TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(leaf) || !leaf.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "SyncSonic-Setup.exe";
+        }
+        return leaf;
+    }
+
+    public static async Task<(UpdateReleaseInfo? Release, bool CheckFailed)> CheckForUpdateWithStatusAsync()
     {
         try
         {
             using var resp = await Http.GetAsync(LatestReleaseApi);
-            if (!resp.IsSuccessStatusCode) return null;
+            if (!resp.IsSuccessStatusCode) return (null, true);
 
             var json = await resp.Content.ReadAsStringAsync();
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
             var tag = root.TryGetProperty("tag_name", out var tProp) ? (tProp.GetString() ?? "") : "";
-            var cleanVer = tag.TrimStart('v', 'V').Split('-')[0];
-            if (!Version.TryParse(cleanVer, out var remoteVer)) return null;
+            var rawClean = tag.TrimStart('v', 'V');
+            if (rawClean.Contains('-')) return (null, false); // skip pre-release tags
+            if (!Version.TryParse(rawClean, out var remoteVer)) return (null, false);
 
             var cur = new Version(CurrentVersion.Major, CurrentVersion.Minor, Math.Max(0, CurrentVersion.Build));
             var rem = new Version(remoteVer.Major, remoteVer.Minor, Math.Max(0, remoteVer.Build));
-            if (rem <= cur) return null;
+            if (rem <= cur) return (null, false);
 
             string dlUrl = "";
             string fileName = "SyncSonic-Setup.exe";
@@ -61,16 +93,17 @@ public static class UpdateChecker
                 {
                     var name = a.TryGetProperty("name", out var nProp) ? (nProp.GetString() ?? "") : "";
                     var url = a.TryGetProperty("browser_download_url", out var uProp) ? (uProp.GetString() ?? "") : "";
+                    if (!IsAllowedHttpsUrl(url, out _)) continue;
                     if (name.Equals("SyncSonic-Setup.exe", StringComparison.OrdinalIgnoreCase))
                     {
                         dlUrl = url;
-                        fileName = name;
+                        fileName = SanitizeAssetFileName(name);
                         break;
                     }
                     if (string.IsNullOrEmpty(dlUrl) && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     {
                         dlUrl = url;
-                        fileName = name;
+                        fileName = SanitizeAssetFileName(name);
                     }
                 }
             }
@@ -81,53 +114,81 @@ public static class UpdateChecker
             }
 
             var notes = root.TryGetProperty("body", out var bProp) ? (bProp.GetString() ?? "") : "";
-            return new UpdateReleaseInfo
+            return (new UpdateReleaseInfo
             {
                 TagName = tag,
-                VersionText = cleanVer,
+                VersionText = rawClean,
                 DownloadUrl = dlUrl,
                 FileName = fileName,
                 ReleaseNotes = notes
-            };
+            }, false);
         }
         catch
         {
-            return null;
+            return (null, true);
         }
     }
 
-    public static async Task<bool> DownloadAndRunInstallerAsync(UpdateReleaseInfo info, IProgress<double>? progress = null)
+    public static async Task<UpdateReleaseInfo?> CheckForUpdateAsync()
     {
-        if (!info.DownloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        var (release, _) = await CheckForUpdateWithStatusAsync();
+        return release;
+    }
+
+    public static async Task<bool> DownloadAndRunInstallerAsync(
+        UpdateReleaseInfo info,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (!IsAllowedHttpsUrl(info.DownloadUrl, out var dlUri) || dlUri == null)
         {
-            Process.Start(new ProcessStartInfo(info.DownloadUrl) { UseShellExecute = true });
+            throw new InvalidOperationException("Untrusted or invalid update URL.");
+        }
+
+        if (!dlUri.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            Process.Start(new ProcessStartInfo(dlUri.AbsoluteUri) { UseShellExecute = true });
             return false;
         }
 
-        var tempPath = Path.Combine(Path.GetTempPath(), info.FileName);
+        var safeFileName = SanitizeAssetFileName(info.FileName);
+        var tempPath = Path.Combine(Path.GetTempPath(), safeFileName);
+        var partPath = tempPath + ".part";
         using var dlHttp = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         dlHttp.DefaultRequestHeaders.UserAgent.ParseAdd($"SyncSonic-Updater/{CurrentVersion.ToString(3)}");
 
-        using var resp = await dlHttp.GetAsync(info.DownloadUrl, HttpCompletionOption.ResponseHeadersRead);
-        resp.EnsureSuccessStatusCode();
-
-        var total = resp.Content.Headers.ContentLength ?? -1L;
-        await using (var src = await resp.Content.ReadAsStreamAsync())
-        await using (var dst = File.Create(tempPath))
+        try
         {
-            var buf = new byte[65536];
-            long readTotal = 0;
-            int read;
-            while ((read = await src.ReadAsync(buf)) > 0)
+            using var resp = await dlHttp.GetAsync(dlUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp.EnsureSuccessStatusCode();
+
+            var total = resp.Content.Headers.ContentLength ?? -1L;
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = File.Create(partPath))
             {
-                await dst.WriteAsync(buf.AsMemory(0, read));
-                readTotal += read;
-                if (total > 0)
+                var buf = new byte[65536];
+                long readTotal = 0;
+                int read;
+                while ((read = await src.ReadAsync(buf, ct)) > 0)
                 {
-                    progress?.Report((double)readTotal / total * 100.0);
+                    await dst.WriteAsync(buf.AsMemory(0, read), ct);
+                    readTotal += read;
+                    if (total > 0)
+                    {
+                        progress?.Report((double)readTotal / total * 100.0);
+                    }
                 }
             }
+            ct.ThrowIfCancellationRequested();
+            File.Move(partPath, tempPath, overwrite: true);
         }
+        catch
+        {
+            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            throw;
+        }
+
+        ct.ThrowIfCancellationRequested();
 
         // Wait briefly for this SyncSonic process to exit cleanly, ensure no stray tray instance remains,
         // then launch Inno Setup with /SILENT /SUPPRESSMSGBOXES so it updates with a clean progress bar

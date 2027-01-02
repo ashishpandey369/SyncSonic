@@ -65,7 +65,21 @@ public static class SettingsStore
             {
                 var json = File.ReadAllText(SettingsPath);
                 var parsed = JsonSerializer.Deserialize<AppSettings>(json);
-                if (parsed != null) return parsed;
+                if (parsed != null)
+                {
+                    // Guard against explicit JSON nulls overwriting defaults
+                    parsed.RoomName ??= "SyncSonic Studio";
+                    parsed.Pin ??= "";
+                    parsed.SourceId ??= "";
+                    parsed.ThemeMode ??= "Dark";
+                    parsed.FontStyle ??= "Default";
+                    parsed.PlayerTheme ??= "Default";
+                    parsed.LyricsSources ??= "LRCLIB (Synced)";
+                    parsed.TranslationLanguage ??= "Follows app language";
+                    parsed.PreferredLanguages ??= new List<string> { "English", "Hindi" };
+                    parsed.Endpoints ??= new Dictionary<string, SavedEndpointSetting>();
+                    return parsed;
+                }
             }
         }
         catch
@@ -81,7 +95,9 @@ public static class SettingsStore
             var dir = Path.GetDirectoryName(SettingsPath)!;
             Directory.CreateDirectory(dir);
             var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(SettingsPath, json);
+            var tmpPath = SettingsPath + ".tmp";
+            File.WriteAllText(tmpPath, json);
+            File.Move(tmpPath, SettingsPath, overwrite: true);
         }
         catch
         {
