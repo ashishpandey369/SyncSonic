@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
         vm.refreshOutputRoute()
+        vm.refreshLibrary()
     }
 
     private val mediaProjLauncher = registerForActivityResult(
@@ -36,8 +37,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pending_room_name", pendingRoomName)
+        outState.putString("pending_pin", pendingPin)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            pendingRoomName = savedInstanceState.getString("pending_room_name", pendingRoomName)
+            pendingPin = savedInstanceState.getString("pending_pin", pendingPin)
+        }
 
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -45,6 +56,9 @@ class MainActivity : ComponentActivity() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms += Manifest.permission.POST_NOTIFICATIONS
+            perms += Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            perms += Manifest.permission.READ_EXTERNAL_STORAGE
         }
         permLauncher.launch(perms.toTypedArray())
 

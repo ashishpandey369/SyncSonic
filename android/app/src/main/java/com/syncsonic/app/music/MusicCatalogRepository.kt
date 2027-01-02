@@ -1,8 +1,10 @@
 package com.syncsonic.app.music
 
+import android.content.ContentUris
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
+import com.syncsonic.app.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -27,12 +29,20 @@ object MusicCatalogRepository {
     private var audiusHost = "https://api.audius.co"
 
     private fun httpGet(url: String): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 9000
-            readTimeout = 9000
-            setRequestProperty("User-Agent", "SyncSonic-Android/1.3.0")
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 9000
+                readTimeout = 9000
+                setRequestProperty("User-Agent", "SyncSonic-Android/${BuildConfig.VERSION_NAME}")
+            }
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn?.disconnect()
         }
-        return conn.inputStream.bufferedReader().use { it.readText() }
     }
 
     private fun ensureAudiusHost() {
@@ -214,26 +224,46 @@ object MusicCatalogRepository {
         val safeName = "${item.artist} - ${item.title}".replace(Regex("[^a-zA-Z0-9._ -]"), "_").trim()
             .ifBlank { item.id }
         val dest = File(downloadsDir(context), "$safeName.mp3")
-        val conn = (URL(item.streamUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12000
-            readTimeout = 30000
-            instanceFollowRedirects = true
-        }
-        val total = conn.contentLengthLong
-        conn.inputStream.use { input ->
-            FileOutputStream(dest).use { output ->
-                val buf = ByteArray(32768)
-                var done = 0L
-                while (true) {
-                    val r = input.read(buf)
-                    if (r <= 0) break
-                    output.write(buf, 0, r)
-                    done += r
-                    if (total > 0) onProgress(((done * 100) / total).toInt().coerceIn(0, 100))
+        val tmp = File(downloadsDir(context), "$safeName.mp3.part")
+        if (tmp.exists()) tmp.delete()
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(item.streamUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 12000
+                readTimeout = 30000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "SyncSonic-Android/${BuildConfig.VERSION_NAME}")
+            }
+            if (conn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${conn.responseCode}")
+            }
+            val total = conn.contentLengthLong
+            conn.inputStream.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buf = ByteArray(32768)
+                    var done = 0L
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        output.write(buf, 0, r)
+                        done += r
+                        if (total > 0) onProgress(((done * 100) / total).toInt().coerceIn(0, 100))
+                    }
+                    output.flush()
                 }
             }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            dest
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        } finally {
+            conn?.disconnect()
         }
-        return dest
     }
 
     fun scanLocalLibrary(context: Context): List<MusicTrackItem> {
@@ -241,9 +271,9 @@ object MusicCatalogRepository {
         val seen = HashSet<String>()
 
         downloadsDir(context).listFiles()?.forEach { f ->
-            if (f.isFile && seen.add(f.absolutePath)) {
+            if (f.isFile && !f.name.endsWith(".part") && seen.add(f.absolutePath)) {
                 out += MusicTrackItem(
-                    id = "dl_${f.name.hashCode()}",
+                    id = "dl_${f.name}",
                     title = f.nameWithoutExtension,
                     artist = "Downloaded",
                     genre = f.extension.uppercase(),
@@ -255,31 +285,30 @@ object MusicCatalogRepository {
         }
 
         runCatching {
-            val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             val proj = arrayOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
                 MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.DURATION,
-                MediaStore.Audio.Media.DATA
+                MediaStore.Audio.Media.DURATION
             )
-            context.contentResolver.query(uri, proj, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
+            context.contentResolver.query(collection, proj, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.DATE_ADDED} DESC")?.use { c ->
                 var count = 0
                 val idIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
                 val durIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-                val dataIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
                 while (c.moveToNext() && count < 150) {
-                    val path = c.getString(dataIdx) ?: continue
-                    if (!seen.add(path)) continue
+                    val mediaId = c.getLong(idIdx)
+                    val contentUri = ContentUris.withAppendedId(collection, mediaId).toString()
+                    if (!seen.add(contentUri)) continue
                     out += MusicTrackItem(
-                        id = "ms_${c.getLong(idIdx)}",
+                        id = "ms_$mediaId",
                         title = c.getString(titleIdx) ?: "Unknown",
                         artist = c.getString(artIdx) ?: "Local Artist",
                         genre = "Local",
-                        localPath = path,
-                        streamUrl = File(path).toURI().toString(),
+                        localPath = contentUri,
+                        streamUrl = contentUri,
                         durationSec = (c.getLong(durIdx) / 1000L).toInt(),
                         kind = MediaItemKind.LOCAL
                     )

@@ -1,24 +1,29 @@
 package com.syncsonic.app.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.syncsonic.app.audio.*
 import com.syncsonic.app.music.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class EarProfileUi(
@@ -110,6 +115,10 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     private var radioQuery = ""
     private var radioLangFilter = ""
     private var pendingInstallAfterPermission = false
+    private var homeJob: Job? = null
+    private var radioJob: Job? = null
+    private var searchJob: Job? = null
+    private var lyricsJob: Job? = null
 
     init {
         val intent = Intent(app, ReceiverService::class.java).apply {
@@ -204,47 +213,60 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     fun loadHomeFeed() {
         val langs = _appearance.value.preferredLanguages
         val mood = _selectedMood.value
-        viewModelScope.launch(Dispatchers.IO) {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch(Dispatchers.IO) {
             val tracks = MusicCatalogRepository.fetchTrending(langs, mood)
             _trendingTracks.value = tracks
         }
     }
 
     fun loadRadioStations(query: String = radioQuery, languageFilter: String = radioLangFilter, reset: Boolean = false) {
-        if (_radioLoading.value) return
+        if (!reset && _radioLoading.value) return
         if (reset) {
+            radioJob?.cancel()
             radioOffset = 0
             radioQuery = query
             radioLangFilter = languageFilter
         }
+        val reqQuery = radioQuery
+        val reqLang = radioLangFilter
+        val reqOffset = radioOffset
         _radioLoading.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val batch = MusicCatalogRepository.fetchRadioStations(
-                query = radioQuery,
-                languageFilter = radioLangFilter,
-                offset = radioOffset,
-                limit = 80
-            )
-            _radioStations.value = if (reset) batch else (_radioStations.value + batch).distinctBy { it.id }
-            radioOffset += batch.size
-            _radioLoading.value = false
+        radioJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val batch = MusicCatalogRepository.fetchRadioStations(
+                    query = reqQuery,
+                    languageFilter = reqLang,
+                    offset = reqOffset,
+                    limit = 80
+                )
+                _radioStations.value = if (reset) batch else (_radioStations.value + batch).distinctBy { it.id }
+                radioOffset = reqOffset + batch.size
+            } finally {
+                _radioLoading.value = false
+            }
         }
     }
 
     fun performSearch(query: String) {
         val q = query.trim()
+        searchJob?.cancel()
         if (q.isBlank()) {
             _searchTrackResults.value = emptyList()
             _searchRadioResults.value = emptyList()
+            _isSearching.value = false
             return
         }
         _isSearching.value = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val tracks = MusicCatalogRepository.searchAudius(q, 30)
-            val radios = MusicCatalogRepository.fetchRadioStations(query = q, offset = 0, limit = 40)
-            _searchTrackResults.value = tracks
-            _searchRadioResults.value = radios
-            _isSearching.value = false
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tracks = MusicCatalogRepository.searchAudius(q, 30)
+                val radios = MusicCatalogRepository.fetchRadioStations(query = q, offset = 0, limit = 40)
+                _searchTrackResults.value = tracks
+                _searchRadioResults.value = radios
+            } finally {
+                _isSearching.value = false
+            }
         }
     }
 
@@ -258,10 +280,14 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         if (queue.isNotEmpty()) currentQueue = queue
         musicPlayer.play(item)
         _recentTracks.value = (listOf(item) + _recentTracks.value.filterNot { it.id == item.id }).take(25)
+        lyricsJob?.cancel()
         _lyrics.value = emptyList()
         if (!item.isRadio) {
-            viewModelScope.launch(Dispatchers.IO) {
-                _lyrics.value = MusicCatalogRepository.fetchSyncedLyrics(item.title, item.artist)
+            lyricsJob = viewModelScope.launch(Dispatchers.IO) {
+                val found = MusicCatalogRepository.fetchSyncedLyrics(item.title, item.artist)
+                if (playerState.value.currentTrack?.id == item.id) {
+                    _lyrics.value = found
+                }
             }
         }
     }
@@ -287,13 +313,15 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadTrack(item: MusicTrackItem) {
         if (item.isRadio || _downloadProgress.value.containsKey(item.id)) return
         viewModelScope.launch(Dispatchers.IO) {
-            _downloadProgress.value = _downloadProgress.value + (item.id to 1)
-            runCatching {
+            _downloadProgress.update { it + (item.id to 1) }
+            try {
                 MusicCatalogRepository.downloadTrack(getApplication(), item) { pct ->
-                    _downloadProgress.value = _downloadProgress.value + (item.id to pct)
+                    _downloadProgress.update { it + (item.id to pct) }
                 }
+            } catch (_: Exception) {
+            } finally {
+                _downloadProgress.update { it - item.id }
             }
-            _downloadProgress.value = _downloadProgress.value - item.id
             refreshLibrary()
         }
     }
@@ -336,6 +364,7 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
         val file = java.io.File(path)
         if (!file.exists()) {
             pendingInstallAfterPermission = false
+            _updateDownload.value = _updateDownload.value.copy(readyToInstallPath = null, statusMessage = "")
             return
         }
         if (UpdateChecker.canInstallPackages(ctx)) {
@@ -353,10 +382,10 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun prepareForPackageInstall(ctx: Context) {
-        // Stop foreground streaming services so Android replaces the package cleanly
+        // Stop foreground streaming services and pause playback so cancelling install never breaks ExoPlayer.
         runCatching { ctx.stopService(Intent(ctx, ReceiverService::class.java)) }
         runCatching { ctx.stopService(Intent(ctx, HostCaptureService::class.java)) }
-        runCatching { musicPlayer.release() }
+        runCatching { musicPlayer.stop() }
     }
 
     fun startInAppUpdateDownload(info: AppUpdateInfo) {
@@ -377,9 +406,17 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 pendingInstallAfterPermission = false
                 prepareForPackageInstall(ctx)
-                UpdateChecker.installApk(ctx, file)
-                _showUpdateDialog.value = false
+                val launched = UpdateChecker.installApk(ctx, file)
+                if (launched) {
+                    _showUpdateDialog.value = false
+                } else {
+                    _updateDownload.value = _updateDownload.value.copy(
+                        statusMessage = "Tap Install Update to open the installer."
+                    )
+                }
                 return
+            } else {
+                _updateDownload.value = _updateDownload.value.copy(readyToInstallPath = null)
             }
         }
 
@@ -543,10 +580,19 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
     @SuppressLint("MissingPermission")
     fun runAcousticCalibration() {
         if (_calibration.value.running) return
+        val ctx = getApplication<Application>()
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            _calibration.value = CalibrationUiState(running = false, message = "Microphone permission is required for calibration.")
+            return
+        }
         _calibration.value = CalibrationUiState(running = true, message = "Playing chirp & recording...")
         viewModelScope.launch(Dispatchers.IO) {
             val sr = 48000
             val minRec = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minRec <= 0) {
+                _calibration.value = CalibrationUiState(running = false, message = "48 kHz microphone capture unavailable.")
+                return@launch
+            }
             val recorder = AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minRec, sr * 2))
             val chirp = NativeEngine.nativeGenerateChirpPcm16()
             val track = AudioTrack.Builder()
@@ -556,6 +602,10 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
             try {
+                if (recorder.state != AudioRecord.STATE_INITIALIZED || track.state != AudioTrack.STATE_INITIALIZED) {
+                    _calibration.value = CalibrationUiState(running = false, message = "Audio hardware failed to initialize for calibration.")
+                    return@launch
+                }
                 track.write(chirp, 0, chirp.size)
                 val recorded = ShortArray(sr)
                 recorder.startRecording()
@@ -585,8 +635,10 @@ class SyncSonicViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _calibration.value = CalibrationUiState(running = false, message = "Calibration failed: ${e.message}")
             } finally {
-                runCatching { recorder.stop(); recorder.release() }
-                runCatching { track.stop(); track.release() }
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                runCatching { track.stop() }
+                runCatching { track.release() }
             }
         }
     }

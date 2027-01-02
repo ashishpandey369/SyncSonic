@@ -38,15 +38,18 @@ data class PlayerUiState(
 private class SyncSonicAudioTeeProcessor : BaseAudioProcessor() {
     private var srcRate = 48000
     private var srcChannels = 2
+    private var srcEncoding = C.ENCODING_PCM_16BIT
     private val accum48k = ShortArray(480 * 2 * 16)
     private var accumCount = 0
+    private var scratchShorts = ShortArray(4096)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT && inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
         srcRate = inputAudioFormat.sampleRate.coerceAtLeast(8000)
         srcChannels = inputAudioFormat.channelCount.coerceIn(1, 8)
+        srcEncoding = inputAudioFormat.encoding
         return inputAudioFormat
     }
 
@@ -59,18 +62,37 @@ private class SyncSonicAudioTeeProcessor : BaseAudioProcessor() {
         outBuf.put(inputBuffer)
         outBuf.flip()
 
-        // Tap PCM16 into InAppAudioBus (converted to 48kHz stereo 480-frame chunks)
-        val bytesPerFrame = srcChannels * 2
+        // Tap PCM into InAppAudioBus (converted to 48kHz stereo 480-frame chunks)
+        val bytesPerSample = if (srcEncoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        val bytesPerFrame = srcChannels * bytesPerSample
         val inFrames = remaining / bytesPerFrame
         if (inFrames > 0) {
-            val outFrames = ((inFrames.toDouble() * 48000.0) / srcRate).roundToInt().coerceAtLeast(1)
-            val tmp = ShortArray(inFrames * srcChannels)
-            dup.asShortBuffer().get(tmp)
+            val neededSamples = inFrames * srcChannels
+            if (scratchShorts.size < neededSamples) {
+                scratchShorts = ShortArray(neededSamples)
+            }
+            if (srcEncoding == C.ENCODING_PCM_FLOAT) {
+                val fb = dup.asFloatBuffer()
+                for (i in 0 until neededSamples) {
+                    val v = fb.get().coerceIn(-1f, 1f)
+                    scratchShorts[i] = (v * 32767f).roundToInt().toShort()
+                }
+            } else {
+                dup.asShortBuffer().get(scratchShorts, 0, neededSamples)
+            }
 
+            val outFrames = ((inFrames.toDouble() * 48000.0) / srcRate).roundToInt().coerceAtLeast(1)
             for (f in 0 until outFrames) {
-                val srcIdx = ((f.toDouble() * inFrames) / outFrames).toInt().coerceIn(0, inFrames - 1)
-                val l = tmp[srcIdx * srcChannels]
-                val r = if (srcChannels >= 2) tmp[srcIdx * srcChannels + 1] else l
+                val srcPos = (f.toDouble() * inFrames) / outFrames
+                val i0 = srcPos.toInt().coerceIn(0, inFrames - 1)
+                val i1 = (i0 + 1).coerceIn(0, inFrames - 1)
+                val frac = (srcPos - i0).toFloat()
+                val l0 = scratchShorts[i0 * srcChannels]
+                val l1 = scratchShorts[i1 * srcChannels]
+                val r0 = if (srcChannels >= 2) scratchShorts[i0 * srcChannels + 1] else l0
+                val r1 = if (srcChannels >= 2) scratchShorts[i1 * srcChannels + 1] else l1
+                val l = (l0 + frac * (l1 - l0)).roundToInt().coerceIn(-32768, 32767).toShort()
+                val r = (r0 + frac * (r1 - r0)).roundToInt().coerceIn(-32768, 32767).toShort()
                 if (accumCount * 2 + 1 < accum48k.size) {
                     accum48k[accumCount * 2] = l
                     accum48k[accumCount * 2 + 1] = r
@@ -160,7 +182,11 @@ class SyncSonicMusicPlayer(context: Context) {
     }
 
     fun play(item: MusicTrackItem) {
-        val uri = if (item.localPath.isNotBlank()) Uri.parse(item.streamUrl) else Uri.parse(item.streamUrl)
+        val uri = when {
+            item.localPath.startsWith("content://") || item.localPath.startsWith("file://") -> Uri.parse(item.localPath)
+            item.localPath.isNotBlank() -> Uri.fromFile(java.io.File(item.localPath))
+            else -> Uri.parse(item.streamUrl)
+        }
         val mediaItem = MediaItem.Builder()
             .setUri(uri)
             .setMediaMetadata(
