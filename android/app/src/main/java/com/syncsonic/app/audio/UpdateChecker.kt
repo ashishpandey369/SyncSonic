@@ -49,22 +49,28 @@ object UpdateChecker {
     }
 
     fun isNewerVersion(current: String, remote: String): Boolean {
-        val curParts = current.trimStart('v', 'V').split('-', '.').mapNotNull { it.toIntOrNull() }
-        val remParts = remote.trimStart('v', 'V').split('-', '.').mapNotNull { it.toIntOrNull() }
-        val len = maxOf(curParts.size, remParts.size)
+        val curTrim = current.trimStart('v', 'V')
+        val remTrim = remote.trimStart('v', 'V')
+        val curBase = curTrim.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val remBase = remTrim.substringBefore('-').split('.').mapNotNull { it.toIntOrNull() }
+        val len = maxOf(curBase.size, remBase.size)
         for (i in 0 until len) {
-            val c = curParts.getOrElse(i) { 0 }
-            val r = remParts.getOrElse(i) { 0 }
+            val c = curBase.getOrElse(i) { 0 }
+            val r = remBase.getOrElse(i) { 0 }
             if (r > c) return true
             if (r < c) return false
         }
-        return false
+        // Same base version: pre-release is older than stable release.
+        val curIsPre = curTrim.contains('-')
+        val remIsPre = remTrim.contains('-')
+        return curIsPre && !remIsPre
     }
 
     fun checkForUpdate(context: Context): AppUpdateInfo? {
         val fromPlay = isInstalledFromPlayStore(context)
+        var conn: HttpURLConnection? = null
         return try {
-            val conn = (URL(LATEST_API).openConnection() as HttpURLConnection).apply {
+            conn = (URL(LATEST_API).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 5000
                 readTimeout = 5000
                 setRequestProperty("User-Agent", "SyncSonic-Android/${BuildConfig.VERSION_NAME}")
@@ -98,6 +104,8 @@ object UpdateChecker {
             )
         } catch (_: Exception) {
             null
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -123,10 +131,10 @@ object UpdateChecker {
                     setRequestProperty("User-Agent", "SyncSonic-Android/${BuildConfig.VERSION_NAME}")
                 }
                 val code = conn.responseCode
-                if (code in 301..308) {
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     val loc = conn.getHeaderField("Location") ?: break
                     conn.disconnect()
-                    currentUrl = loc
+                    currentUrl = URL(URL(currentUrl), loc).toString()
                     redirects++
                     continue
                 }

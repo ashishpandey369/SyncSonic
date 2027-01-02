@@ -58,7 +58,7 @@ object SyncProtocol {
         val type = bb.get()
         bb.get() // flags
         val payloadSize = bb.int
-        if (magic != MAGIC || ver != VERSION || payloadSize < 0 || HEADER_SIZE + payloadSize > len) {
+        if (magic != MAGIC || ver != VERSION || payloadSize < 0 || payloadSize > len - HEADER_SIZE) {
             return null
         }
         return ParsedHeader(type, payloadSize)
@@ -77,8 +77,14 @@ object SyncProtocol {
 
     private fun putFixedCString(bb: ByteBuffer, value: String, size: Int) {
         val bytes = value.toByteArray(Charsets.UTF_8)
-        val copyLen = minOf(bytes.size, size - 1)
-        bb.put(bytes, 0, copyLen)
+        var copyLen = minOf(bytes.size, size - 1)
+        // Avoid splitting a multibyte UTF-8 sequence at the boundary
+        if (copyLen < bytes.size) {
+            while (copyLen > 0 && (bytes[copyLen].toInt() and 0xC0) == 0x80) {
+                copyLen--
+            }
+        }
+        if (copyLen > 0) bb.put(bytes, 0, copyLen)
         repeat(size - copyLen) { bb.put(0) }
     }
 

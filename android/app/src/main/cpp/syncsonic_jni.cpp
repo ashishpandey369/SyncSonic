@@ -6,7 +6,9 @@
 #include "syncsonic/sync_protocol.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <vector>
 
@@ -17,7 +19,8 @@ namespace {
 struct ReceiverHandle {
     std::mutex mtx;
     ClockSyncEstimator clock_sync;
-    SyncJitterBuffer jitter{kDefaultSampleRate, kDefaultChannels, 65.0f};
+    // Low-latency 20 ms gaming jitter buffer (matches host PTS +20 ms window).
+    SyncJitterBuffer jitter{kDefaultSampleRate, kDefaultChannels, 20.0f};
     ListenerDsp dsp{kDefaultSampleRate, kDefaultChannels};
     std::vector<float> decode_buf;
     std::vector<float> pull_buf;
@@ -26,6 +29,7 @@ struct ReceiverHandle {
 };
 
 inline int16_t float_to_pcm16(float x) {
+    if (!std::isfinite(x)) return 0;
     return static_cast<int16_t>(std::lrintf(std::clamp(x, -1.0f, 1.0f) * 32767.0f));
 }
 
@@ -35,7 +39,11 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL
 Java_com_syncsonic_app_audio_NativeEngine_nativeCreateReceiver(JNIEnv*, jobject) {
-    return reinterpret_cast<jlong>(new ReceiverHandle());
+    try {
+        return reinterpret_cast<jlong>(new ReceiverHandle());
+    } catch (...) {
+        return 0L;
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -66,9 +74,15 @@ Java_com_syncsonic_app_audio_NativeEngine_nativePushAudioPacket(
     JNIEnv* env, jobject, jlong ptr, jbyteArray packet, jint len) {
     auto* r = reinterpret_cast<ReceiverHandle*>(ptr);
     if (!r || !packet || len <= 0) return JNI_FALSE;
+    const jsize arr_len = env->GetArrayLength(packet);
+    if (len > arr_len) return JNI_FALSE;
 
     std::vector<uint8_t> bytes(static_cast<size_t>(len));
     env->GetByteArrayRegion(packet, 0, len, reinterpret_cast<jbyte*>(bytes.data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return JNI_FALSE;
+    }
 
     PacketHeader hdr{};
     if (!parse_packet_header(bytes.data(), bytes.size(), hdr)) return JNI_FALSE;
@@ -77,6 +91,13 @@ Java_com_syncsonic_app_audio_NativeEngine_nativePushAudioPacket(
 
     AudioFrameHeader fhdr{};
     std::memcpy(&fhdr, bytes.data() + sizeof(PacketHeader), sizeof(AudioFrameHeader));
+    if (fhdr.channels != kDefaultChannels || fhdr.sample_rate != kDefaultSampleRate) {
+        return JNI_FALSE;
+    }
+    if (fhdr.codec != static_cast<uint8_t>(AudioCodecType::Pcm16) &&
+        fhdr.codec != static_cast<uint8_t>(AudioCodecType::ImaAdpcm)) {
+        return JNI_FALSE;
+    }
     const uint8_t* enc_ptr = bytes.data() + sizeof(PacketHeader) + sizeof(AudioFrameHeader);
     const size_t enc_len = hdr.payload_size - sizeof(AudioFrameHeader);
 
@@ -87,7 +108,9 @@ Java_com_syncsonic_app_audio_NativeEngine_nativePushAudioPacket(
         enc_len,
         fhdr.channels,
         r->decode_buf);
-    if (frames == 0) return JNI_FALSE;
+    if (frames == 0 || r->decode_buf.size() < static_cast<size_t>(frames) * kDefaultChannels) {
+        return JNI_FALSE;
+    }
 
     r->jitter.push_frame(fhdr.seq, fhdr.presentation_time_us, r->decode_buf.data(), frames);
     return JNI_TRUE;
@@ -98,6 +121,8 @@ Java_com_syncsonic_app_audio_NativeEngine_nativePullAudio(
     JNIEnv* env, jobject, jlong ptr, jshortArray out_pcm, jint frames, jlong local_now_us) {
     auto* r = reinterpret_cast<ReceiverHandle*>(ptr);
     if (!r || !out_pcm || frames <= 0) return 0.0f;
+    const jsize out_len = env->GetArrayLength(out_pcm);
+    if (frames > out_len / static_cast<jint>(kDefaultChannels)) return 0.0f;
 
     const size_t samples = static_cast<size_t>(frames) * kDefaultChannels;
     std::vector<int16_t> pcm16(samples, 0);
@@ -121,6 +146,7 @@ Java_com_syncsonic_app_audio_NativeEngine_nativePullAudio(
     }
 
     env->SetShortArrayRegion(out_pcm, 0, static_cast<jsize>(samples), pcm16.data());
+    if (env->ExceptionCheck()) env->ExceptionClear();
     return peak;
 }
 
@@ -142,6 +168,7 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeUpdateProfile(
 JNIEXPORT jdoubleArray JNICALL
 Java_com_syncsonic_app_audio_NativeEngine_nativeGetStats(JNIEnv* env, jobject, jlong ptr) {
     jdoubleArray arr = env->NewDoubleArray(5);
+    if (!arr) return nullptr;
     double vals[5] = {0, 0, 0, 0, 0};
     auto* r = reinterpret_cast<ReceiverHandle*>(ptr);
     if (r) {
@@ -159,10 +186,17 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeGetStats(JNIEnv* env, jobject, j
 JNIEXPORT jbyteArray JNICALL
 Java_com_syncsonic_app_audio_NativeEngine_nativeEncodeAudioFrame(
     JNIEnv* env, jobject, jshortArray pcm16_in, jint frames, jint seq, jlong pts_us, jint codec_type) {
-    if (!pcm16_in || frames <= 0) return nullptr;
+    if (!pcm16_in || frames <= 0 || frames > std::numeric_limits<uint16_t>::max()) return nullptr;
+    const jsize in_len = env->GetArrayLength(pcm16_in);
+    if (frames > in_len / static_cast<jint>(kDefaultChannels)) return nullptr;
+
     const size_t samples = static_cast<size_t>(frames) * kDefaultChannels;
     std::vector<int16_t> in_s(samples);
     env->GetShortArrayRegion(pcm16_in, 0, static_cast<jsize>(samples), in_s.data());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return nullptr;
+    }
 
     std::vector<float> flt(samples);
     for (size_t i = 0; i < samples; ++i) {
@@ -187,8 +221,10 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeEncodeAudioFrame(
         std::memcpy(payload.data() + sizeof(AudioFrameHeader), encoded.data(), encoded.size());
     }
     auto pkt = serialize_packet(PacketType::AudioFrame, payload.data(), static_cast<uint32_t>(payload.size()));
+    if (pkt.empty()) return nullptr;
 
     jbyteArray out = env->NewByteArray(static_cast<jsize>(pkt.size()));
+    if (!out) return nullptr;
     env->SetByteArrayRegion(out, 0, static_cast<jsize>(pkt.size()), reinterpret_cast<const jbyte*>(pkt.data()));
     return out;
 }
@@ -201,6 +237,7 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeGenerateChirpPcm16(JNIEnv* env, 
         out[i] = float_to_pcm16(mono[i]);
     }
     jshortArray arr = env->NewShortArray(static_cast<jsize>(out.size()));
+    if (!arr) return nullptr;
     env->SetShortArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
     return arr;
 }
@@ -208,10 +245,16 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeGenerateChirpPcm16(JNIEnv* env, 
 JNIEXPORT jfloatArray JNICALL
 Java_com_syncsonic_app_audio_NativeEngine_nativeDetectLatency(
     JNIEnv* env, jobject, jshortArray recorded_mono_pcm16, jint playback_start_sample) {
+    if (!recorded_mono_pcm16) return nullptr;
     auto chirp = AcousticCalibrator::generate_chirp(kDefaultSampleRate, 0.25f, 800.0f, 6000.0f, 0.70f);
     const jsize len = env->GetArrayLength(recorded_mono_pcm16);
+    if (len <= 0) return nullptr;
     std::vector<int16_t> rec_s(static_cast<size_t>(len));
     env->GetShortArrayRegion(recorded_mono_pcm16, 0, len, rec_s.data());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return nullptr;
+    }
 
     std::vector<float> rec_f(rec_s.size());
     for (size_t i = 0; i < rec_s.size(); ++i) {
@@ -223,6 +266,7 @@ Java_com_syncsonic_app_audio_NativeEngine_nativeDetectLatency(
 
     float out_vals[3] = {res.success ? 1.0f : 0.0f, res.measured_latency_ms, res.confidence};
     jfloatArray arr = env->NewFloatArray(3);
+    if (!arr) return nullptr;
     env->SetFloatArrayRegion(arr, 0, 3, out_vals);
     return arr;
 }
